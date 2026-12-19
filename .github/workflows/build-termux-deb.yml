@@ -1,0 +1,80 @@
+# Builds the Hermes Agent Termux aarch64 .deb from an official upstream tag.
+# This repo owns only the packaging trigger and release assets; the checkout is
+# NousResearch/hermes-agent at the requested tag and uses its own build action.
+name: Build Termux .deb
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Official Hermes Agent release tag (e.g. v1.0.7)
+        required: true
+        default: v1.0.7
+
+permissions:
+  contents: read
+
+concurrency:
+  group: termux-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    env:
+      HERMES_PAYLOAD_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Validate the tag shape
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+
+      - name: Check out upstream at the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          filter: blob:none
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Resolve the release commit
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "HERMES_RELEASE_COMMIT=$sha" >> "$GITHUB_ENV"
+          echo "Building $HERMES_PAYLOAD_TAG at $sha" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up the locked build toolchain
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: python
+          packages: pnpm
+          archive-inputs: 'false'
+          cache-python: 'false'
+
+      - name: Build the Termux payload, wheelhouse, and .deb
+        uses: ./.github/actions/build-termux-deb
+        with:
+          build-mode: release
+          save-caches: 'true'
+          push-builder-image: 'false'
+
+      - name: Checksum the .deb
+        run: |
+          cd termux-build/deb
+          ls -l
+          sha256sum *.deb | tee SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the .deb
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: hermes-agent-${{ inputs.tag }}-termux-aarch64
+          path: |
+            termux-build/deb/*.deb
+            termux-build/deb/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
