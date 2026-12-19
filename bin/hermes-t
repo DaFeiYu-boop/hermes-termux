@@ -46,6 +46,31 @@ check_apt_conflict() {
   esac
 }
 
+check_existing_install() {
+  local link old name target
+  check_apt_conflict
+  link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
+  if [ -L "$link" ]; then
+    old="$(readlink "$link")"
+    case "$old" in
+      "$HERMES_TERMUX_ROOT"/versions/*) ;;
+      *) die "refusing to replace non-hermes-termux link: $link -> $old" ;;
+    esac
+  elif [ -e "$link" ]; then
+    die "$link exists and is not managed by hermes-termux; remove the existing Hermes install first"
+  fi
+  for name in hermes hermes-agent hermes-acp; do
+    link="$HERMES_TERMUX_BIN_DIR/$name"
+    target="../lib/hermes-agent/bin/$name"
+    if [ -L "$link" ]; then
+      old="$(readlink "$link")"
+      [ "$old" = "$target" ] || die "conflicting command symlink: $link -> $old"
+    elif [ -e "$link" ]; then
+      die "command already exists and is not managed by hermes-termux: $link"
+    fi
+  done
+}
+
 ensure_lib_link() {
   local ver="$1" target link old
   target="$HERMES_TERMUX_ROOT/versions/$ver/lib/hermes-agent"
@@ -183,7 +208,7 @@ cmd_update() {
 
   require_standard_termux
   ensure_root
-  check_apt_conflict
+  check_existing_install
   prev="$(current_version || true)"
   tmp="$(mktemp -d "$HERMES_TERMUX_ROOT/.tmp-update.XXXXXX")"
   UPDATE_TMP="$tmp"
