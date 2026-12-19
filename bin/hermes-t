@@ -1,0 +1,352 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# hermes-t — versioned native Termux manager for Hermes Agent.
+#
+#   hermes-t status              show the current and installed versions
+#   hermes-t update [version]    download, verify and install a published Hermes version
+#   hermes-t use <version>       switch to an installed version
+#   hermes-t rollback            switch back to the previous version
+#   hermes-t versions            list installed versions
+#   hermes-t gc                  remove stale temp trees and extra old versions
+#   hermes-t doctor [--full]     check the launcher and links (--full runs hermes doctor)
+#   hermes-t path                print runtime paths
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT_DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
+# shellcheck source=../lib/common.sh
+. "$ROOT_DIR/lib/common.sh"
+
+UPDATE_TMP=""
+cleanup_update_tmp() {
+  if [ -n "${UPDATE_TMP:-}" ] && [ -e "$UPDATE_TMP" ]; then
+    rm -rf -- "$UPDATE_TMP" || true
+  fi
+  UPDATE_TMP=""
+}
+trap cleanup_update_tmp EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+usage() {
+  sed -n '3,10p' "$SELF" | sed 's/^# \{0,1\}//'
+}
+
+ensure_root() {
+  mkdir -p "$HERMES_TERMUX_ROOT/versions" "$HERMES_TERMUX_ROOT/bin" "$HERMES_TERMUX_ROOT/lib"
+}
+
+check_apt_conflict() {
+  command -v dpkg-query >/dev/null 2>&1 || return 0
+  local status
+  status="$(dpkg-query -W -f='${Status}' hermes-agent 2>/dev/null || true)"
+  case "$status" in
+    *"install ok installed"*)
+      die "APT-managed hermes-agent is installed. Remove it with 'pkg uninstall hermes-agent' before using hermes-termux."
+      ;;
+  esac
+}
+
+ensure_lib_link() {
+  local ver="$1" target link old
+  target="$HERMES_TERMUX_ROOT/versions/$ver/lib/hermes-agent"
+  [ -d "$target" ] || die "missing packaged tree: $target"
+  link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
+  if [ -L "$link" ]; then
+    old="$(readlink "$link")"
+    case "$old" in
+      "$HERMES_TERMUX_ROOT"/versions/*) ;;
+      *) die "refusing to replace non-hermes-termux link: $link -> $old" ;;
+    esac
+  elif [ -e "$link" ]; then
+    die "$link exists and is not managed by hermes-termux; remove the existing Hermes install first"
+  fi
+  mkdir -p "$(dirname "$link")"
+  ln -sfn "$target" "$link"
+}
+
+ensure_command_links() {
+  local ver="$1" name link target old
+  for name in hermes hermes-agent hermes-acp; do
+    [ -f "$HERMES_TERMUX_ROOT/versions/$ver/lib/hermes-agent/bin/$name" ] || {
+      [ "$name" = "hermes" ] && die "version $ver has no hermes launcher"
+      warn "version $ver has no $name launcher; skipping"
+      continue
+    }
+    link="$HERMES_TERMUX_BIN_DIR/$name"
+    target="../lib/hermes-agent/bin/$name"
+    if [ -L "$link" ]; then
+      old="$(readlink "$link")"
+      [ "$old" = "$target" ] || die "conflicting command symlink: $link -> $old"
+    elif [ -e "$link" ]; then
+      die "command already exists and is not managed by hermes-termux: $link"
+    fi
+    mkdir -p "$HERMES_TERMUX_BIN_DIR"
+    ln -sfn "$target" "$link"
+  done
+}
+
+switch_version() {
+  local ver="$1"
+  version_present "$ver" || die "version $ver is not installed"
+  ensure_lib_link "$ver"
+  ensure_command_links "$ver"
+  ln -sfn "$HERMES_TERMUX_ROOT/versions/$ver" "$HERMES_TERMUX_ROOT/current.new"
+  mv -Tf "$HERMES_TERMUX_ROOT/current.new" "$HERMES_TERMUX_ROOT/current"
+  ok "current -> $ver"
+}
+
+verify_current() {
+  local out
+  out="$("$HERMES_TERMUX_BIN_DIR/hermes" --version 2>&1)" || {
+    printf '%s\n' "$out" >&2
+    return 1
+  }
+  printf '%s\n' "$out" | head -n 1
+}
+
+prune_versions() {
+  local cur keep_count="${HERMES_TERMUX_KEEP:-1}" name listed=0 k d candidates
+  local -a keep=()
+  case "$keep_count" in ''|*[!0-9]*) keep_count=1 ;; esac
+  cur="$(current_version || true)"
+
+  if [ "$keep_count" -gt 0 ]; then
+    for name in "$@"; do
+      [ -n "$name" ] || continue
+      [ "$name" = "$cur" ] && continue
+      [ -d "$HERMES_TERMUX_ROOT/versions/$name" ] || continue
+      listed=0
+      for k in ${keep[@]+"${keep[@]}"}; do [ "$k" = "$name" ] && listed=1; done
+      [ "$listed" = "1" ] && continue
+      keep+=("$name")
+      [ "${#keep[@]}" -ge "$keep_count" ] && break
+    done
+  fi
+  if [ "${#keep[@]}" -lt "$keep_count" ]; then
+    candidates="$(ls -1t "$HERMES_TERMUX_ROOT/versions" 2>/dev/null || true)"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      case "$name" in .tmp-*) continue ;; esac
+      [ "$name" = "$cur" ] && continue
+      [ -d "$HERMES_TERMUX_ROOT/versions/$name" ] || continue
+      listed=0
+      for k in ${keep[@]+"${keep[@]}"}; do [ "$k" = "$name" ] && listed=1; done
+      [ "$listed" = "1" ] && continue
+      keep+=("$name")
+      [ "${#keep[@]}" -ge "$keep_count" ] && break
+    done <<< "$candidates"
+  fi
+
+  for d in "$HERMES_TERMUX_ROOT/versions"/* "$HERMES_TERMUX_ROOT/versions"/.tmp-*; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    case "$name" in .tmp-*) rm -rf -- "$d"; continue ;; esac
+    [ "$name" = "$cur" ] && continue
+    listed=0
+    for k in ${keep[@]+"${keep[@]}"}; do [ "$k" = "$name" ] && listed=1; done
+    [ "$listed" = "1" ] && continue
+    rm -rf -- "$d"
+  done
+}
+
+cmd_status() {
+  local cur link target
+  cur="$(current_version || true)"
+  printf '%s %s\n' "$APP_NAME" "$APP_VERSION"
+  printf '  root    : %s\n' "$HERMES_TERMUX_ROOT"
+  printf '  prefix  : %s\n' "$HERMES_TERMUX_PREFIX"
+  printf '  version : %s\n' "${cur:-not installed}"
+  if [ -n "$cur" ]; then
+    link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
+    target="$HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent"
+    if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
+      printf '  install : ok (%s)\n' "$link"
+    else
+      printf '  install : link mismatch or missing (%s)\n' "$link"
+    fi
+    if [ -x "$HERMES_TERMUX_BIN_DIR/hermes" ]; then
+      printf '  hermes  : %s\n' "$(verify_current 2>/dev/null || echo 'failed to run --version')"
+    fi
+  fi
+}
+
+cmd_update() {
+  local arg="" url envfile ver ev deb_name deb_sha deb_url deb tmp payload stage
+  local installed_kb avail_kb need_kb actual prev
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h|--help) usage; exit 0 ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$arg" ] || die "only one version can be given"; arg="$1"; shift ;;
+    esac
+  done
+
+  require_standard_termux
+  ensure_root
+  check_apt_conflict
+  prev="$(current_version || true)"
+  tmp="$(mktemp -d "$HERMES_TERMUX_ROOT/.tmp-update.XXXXXX")"
+  UPDATE_TMP="$tmp"
+  envfile="$tmp/release.env"
+
+  if [ -n "$arg" ]; then
+    ver="$(normalize_version "$arg")"
+    url="$(release_env_url_for "$ver")"
+  else
+    url="$(latest_release_env_url)"
+  fi
+  log "Fetching release metadata"
+  if ! curl -fsSL --retry 5 --retry-all-errors "$url" -o "$envfile"; then
+    die "cannot fetch $url — has that Hermes version been built and released?"
+  fi
+  if [ -n "$arg" ]; then
+    ev="$(release_env_value "$envfile" HERMES_VERSION)"
+    [ -z "$ev" ] || [ "$ev" = "$ver" ] || die "release metadata version '$ev' does not match requested '$ver'"
+  else
+    ver="$(normalize_version "$(release_env_value "$envfile" HERMES_VERSION)")"
+  fi
+
+  if version_present "$ver"; then
+    if [ "$prev" = "$ver" ]; then
+      ok "Hermes $ver is already installed and current"
+    else
+      log "Hermes $ver is already installed; switching"
+      switch_version "$ver"
+    fi
+    return 0
+  fi
+
+  deb_name="$(release_env_value "$envfile" HERMES_DEB_NAME)"
+  deb_sha="$(release_env_value "$envfile" HERMES_DEB_SHA256)"
+  [ -n "$deb_name" ] || die "release metadata has no HERMES_DEB_NAME"
+  case "$deb_name" in */*) die "invalid DEB name in release metadata" ;; esac
+  sha_is_valid "$deb_sha" || die "invalid HERMES_DEB_SHA256 in release metadata"
+  deb_url="$(release_asset_url "$ver" "$deb_name")"
+  deb="$tmp/$deb_name"
+
+  log "Downloading Hermes $ver ($deb_name)"
+  if ! curl -fL --retry 5 --retry-all-errors --connect-timeout 20 -o "$deb" "$deb_url"; then
+    die "download failed: $deb_url"
+  fi
+  actual="$(sha256sum "$deb" | awk '{print $1}')"
+  [ "$actual" = "$deb_sha" ] || die "SHA-256 mismatch for $deb_name"
+
+  installed_kb="$(dpkg-deb -f "$deb" Installed-Size 2>/dev/null || true)"
+  case "$installed_kb" in ''|*[!0-9]*) installed_kb=0 ;; esac
+  avail_kb="$(df -Pk "$HERMES_TERMUX_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+  need_kb=$((installed_kb + 150000))
+  if [ -n "$avail_kb" ] && [ "$avail_kb" -lt "$need_kb" ]; then
+    die "not enough free space: need about $((need_kb / 1024)) MB, have $((avail_kb / 1024)) MB"
+  fi
+
+  log "Extracting package"
+  mkdir -p "$tmp/extract"
+  dpkg-deb -x "$deb" "$tmp/extract"
+  payload="$(find "$tmp/extract" -type d -path '*/lib/hermes-agent' -print -quit)"
+  [ -n "$payload" ] && [ -f "$payload/bin/hermes" ] || die "unexpected package layout: lib/hermes-agent not found"
+  stage="$tmp/version"
+  mkdir -p "$stage/lib"
+  mv "$payload" "$stage/lib/hermes-agent"
+  cp "$envfile" "$stage/release.env"
+
+  if [ -d "$(version_dir "$ver")" ]; then
+    [ "$prev" = "$ver" ] && die "current version $ver is incomplete; remove it with hermes-t gc or reinstall"
+    warn "removing incomplete $ver tree"
+    rm -rf -- "$(version_dir "$ver")"
+  fi
+  mv "$stage" "$(version_dir "$ver")"
+
+  switch_version "$ver"
+  if ! verify_current >/dev/null; then
+    warn "new version failed to start"
+    if [ -n "$prev" ]; then
+      switch_version "$prev" >/dev/null || true
+      warn "rolled back to $prev"
+    fi
+    die "Hermes $ver failed verification"
+  fi
+  prune_versions "$prev"
+  ok "Hermes $ver installed — run: hermes setup"
+}
+
+cmd_use() {
+  local ver="${1:?usage: hermes-t use <version>}"
+  require_standard_termux
+  ensure_root
+  switch_version "$(normalize_version "$ver")"
+}
+
+cmd_rollback() {
+  local cur prev
+  require_standard_termux
+  cur="$(current_version || true)"
+  prev="$(ls -1t "$HERMES_TERMUX_ROOT/versions" 2>/dev/null | while IFS= read -r n; do
+    case "$n" in .tmp-*|"$cur"|'') continue ;; esac
+    [ -d "$HERMES_TERMUX_ROOT/versions/$n" ] && { printf '%s\n' "$n"; break; }
+  done)"
+  [ -n "$prev" ] || die "no previous version to roll back to"
+  log "Rolling back $cur -> $prev"
+  switch_version "$prev"
+}
+
+cmd_versions() {
+  local cur; cur="$(current_version || true)"
+  for d in "$HERMES_TERMUX_ROOT/versions"/*; do
+    [ -d "$d" ] || continue
+    local n; n="$(basename "$d")"
+    case "$n" in .tmp-*) continue ;; esac
+    printf '%s %s\n' "$([ "$n" = "$cur" ] && echo '*' || echo ' ')" "$n"
+  done
+}
+
+cmd_gc() {
+  ensure_root
+  prune_versions
+  ok "gc finished"
+}
+
+cmd_doctor() {
+  local full=0 cur target out
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --full) full=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  require_standard_termux
+  cur="$(current_version || true)"
+  [ -n "$cur" ] || die "no current version; run hermes-t update first"
+  [ -L "$HERMES_TERMUX_PREFIX/lib/hermes-agent" ] || die "$HERMES_TERMUX_PREFIX/lib/hermes-agent is not a symlink"
+  target="$(readlink "$HERMES_TERMUX_PREFIX/lib/hermes-agent")"
+  [ "$target" = "$HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent" ] \
+    || die "lib/hermes-agent points to $target, expected $HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent"
+  [ -x "$HERMES_TERMUX_BIN_DIR/hermes" ] || die "$HERMES_TERMUX_BIN_DIR/hermes is not executable"
+  out="$(verify_current)" || die "hermes --version failed"
+  ok "hermes launcher: $out"
+  ok "current version: $cur"
+  if [ "$full" = 1 ]; then
+    "$HERMES_TERMUX_BIN_DIR/hermes" doctor "$@"
+  fi
+}
+
+cmd_path() {
+  printf 'root     : %s\n' "$HERMES_TERMUX_ROOT"
+  printf 'prefix   : %s\n' "$HERMES_TERMUX_PREFIX"
+  printf 'current  : %s\n' "$(current_version || echo none)"
+  printf 'lib link : %s\n' "$HERMES_TERMUX_PREFIX/lib/hermes-agent"
+  printf 'hermes-t : %s\n' "$HERMES_TERMUX_BIN_DIR/hermes-t"
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  update) shift; cmd_update "$@" ;;
+  use) shift; cmd_use "$@" ;;
+  rollback) cmd_rollback ;;
+  versions|list) cmd_versions ;;
+  gc) cmd_gc ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  path) cmd_path ;;
+  -h|--help|help) usage ;;
+  *) die "unknown command: $1 (try: hermes-t help)" ;;
+esac
