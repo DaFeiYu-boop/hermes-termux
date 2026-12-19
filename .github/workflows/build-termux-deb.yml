@@ -12,7 +12,7 @@ on:
         default: v1.0.7
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: termux-${{ inputs.tag }}
@@ -68,6 +68,46 @@ jobs:
           ls -l
           sha256sum *.deb | tee SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare release metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          deb="$(find termux-build/deb -maxdepth 1 -name '*.deb' -print -quit)"
+          [ -n "$deb" ] || { echo "::error::no .deb produced"; exit 1; }
+          name="$(basename "$deb")"
+          version="$(dpkg-deb -f "$deb" Version)"
+          sha="$(sha256sum "$deb" | awk '{print $1}')"
+          release_tag="termux-${HERMES_PAYLOAD_TAG}"
+          cat > release.env <<EOF
+          HERMES_UPSTREAM_TAG=${HERMES_PAYLOAD_TAG}
+          HERMES_VERSION=${HERMES_PAYLOAD_TAG#v}
+          HERMES_RELEASE_TAG=${release_tag}
+          HERMES_DEB_NAME=${name}
+          HERMES_DEB_VERSION=${version}
+          HERMES_DEB_SHA256=${sha}
+          HERMES_UPSTREAM_COMMIT=${HERMES_RELEASE_COMMIT}
+          EOF
+          cat release.env
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.meta.outputs.release_tag }}"
+          if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::release $tag already exists; refusing to overwrite immutable assets"
+            exit 1
+          fi
+          gh release create "$tag" \
+            termux-build/deb/*.deb \
+            termux-build/deb/SHA256SUMS \
+            release.env \
+            --repo "${{ github.repository }}" \
+            --title "Hermes Agent ${{ inputs.tag }} for Termux aarch64" \
+            --notes "Built from official NousResearch/hermes-agent tag ${{ inputs.tag }} with the upstream Termux build action. Installable asset: .deb. Release metadata for hermes-t: release.env."
 
       - name: Upload the .deb
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
