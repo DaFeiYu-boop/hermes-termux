@@ -1,0 +1,43 @@
+name: Validate shell scripts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check required files
+        run: |
+          set -euo pipefail
+          for path in install.sh bin/hermes-t lib/common.sh VERSION README.md \
+              .github/workflows/build-termux-deb.yml tests/manager.sh; do
+            test -f "$path" || { echo "::error::missing required file: $path"; exit 1; }
+          done
+
+      - name: Check Bash syntax
+        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh
+
+      - name: Run ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck -x -P SCRIPTDIR -S warning \
+            install.sh bin/hermes-t lib/common.sh tests/manager.sh
+
+      - name: Run manager tests
+        run: bash tests/manager.sh

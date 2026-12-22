@@ -22,6 +22,7 @@ cleanup_update_tmp() {
     rm -rf -- "$UPDATE_TMP" || true
   fi
   UPDATE_TMP=""
+  release_state_lock
 }
 trap cleanup_update_tmp EXIT
 trap 'exit 130' INT
@@ -53,7 +54,7 @@ check_existing_install() {
   if [ -L "$link" ]; then
     old="$(readlink "$link")"
     case "$old" in
-      "$HERMES_TERMUX_ROOT"/versions/*) ;;
+      "$HERMES_TERMUX_ROOT/current/lib/hermes-agent"|"$HERMES_TERMUX_ROOT"/versions/*/lib/hermes-agent) ;;
       *) die "refusing to replace non-hermes-termux link: $link -> $old" ;;
     esac
   elif [ -e "$link" ]; then
@@ -72,21 +73,23 @@ check_existing_install() {
 }
 
 ensure_lib_link() {
-  local ver="$1" target link old
-  target="$HERMES_TERMUX_ROOT/versions/$ver/lib/hermes-agent"
-  [ -d "$target" ] || die "missing packaged tree: $target"
+  local target link old
+  target="$HERMES_TERMUX_ROOT/current/lib/hermes-agent"
   link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
   if [ -L "$link" ]; then
     old="$(readlink "$link")"
     case "$old" in
-      "$HERMES_TERMUX_ROOT"/versions/*) ;;
+      "$target"|"$HERMES_TERMUX_ROOT"/versions/*/lib/hermes-agent) ;;
       *) die "refusing to replace non-hermes-termux link: $link -> $old" ;;
     esac
+    if [ "$old" != "$target" ]; then
+      replace_symlink_atomic "$target" "$link"
+    fi
   elif [ -e "$link" ]; then
     die "$link exists and is not managed by hermes-termux; remove the existing Hermes install first"
+  else
+    replace_symlink_atomic "$target" "$link"
   fi
-  mkdir -p "$(dirname "$link")"
-  ln -sfn "$target" "$link"
 }
 
 ensure_command_links() {
@@ -113,10 +116,9 @@ ensure_command_links() {
 switch_version() {
   local ver="$1"
   version_present "$ver" || die "version $ver is not installed"
-  ensure_lib_link "$ver"
+  ensure_lib_link
   ensure_command_links "$ver"
-  ln -sfn "$HERMES_TERMUX_ROOT/versions/$ver" "$HERMES_TERMUX_ROOT/current.new"
-  mv -Tf "$HERMES_TERMUX_ROOT/current.new" "$HERMES_TERMUX_ROOT/current"
+  replace_symlink_atomic "$HERMES_TERMUX_ROOT/versions/$ver" "$HERMES_TERMUX_ROOT/current"
   ok "current -> $ver"
 }
 
@@ -183,7 +185,7 @@ cmd_status() {
   printf '  version : %s\n' "${cur:-not installed}"
   if [ -n "$cur" ]; then
     link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
-    target="$HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent"
+    target="$HERMES_TERMUX_ROOT/current/lib/hermes-agent"
     if [ -L "$link" ] && [ "$(readlink "$link")" = "$target" ]; then
       printf '  install : ok (%s)\n' "$link"
     else
@@ -208,6 +210,7 @@ cmd_update() {
 
   require_standard_termux
   ensure_root
+  acquire_state_lock
   check_existing_install
   prev="$(current_version || true)"
   tmp="$(mktemp -d "$HERMES_TERMUX_ROOT/.tmp-update.XXXXXX")"
@@ -233,6 +236,9 @@ cmd_update() {
 
   if version_present "$ver"; then
     if [ "$prev" = "$ver" ]; then
+      # Also migrate a 0.1.0 direct link to the stable link layout here;
+      # the common path is an update to the already-current version.
+      switch_version "$ver" >/dev/null
       ok "Hermes $ver is already installed and current"
     else
       log "Hermes $ver is already installed; switching"
@@ -298,12 +304,15 @@ cmd_use() {
   local ver="${1:?usage: hermes-t use <version>}"
   require_standard_termux
   ensure_root
+  acquire_state_lock
   switch_version "$(normalize_version "$ver")"
 }
 
 cmd_rollback() {
   local cur prev
   require_standard_termux
+  ensure_root
+  acquire_state_lock
   cur="$(current_version || true)"
   prev="$(ls -1t "$HERMES_TERMUX_ROOT/versions" 2>/dev/null | while IFS= read -r n; do
     case "$n" in .tmp-*|"$cur"|'') continue ;; esac
@@ -325,7 +334,13 @@ cmd_versions() {
 }
 
 cmd_gc() {
+  local d
   ensure_root
+  acquire_state_lock
+  for d in "$HERMES_TERMUX_ROOT"/.tmp-update.*; do
+    [ -e "$d" ] || continue
+    rm -rf -- "$d"
+  done
   prune_versions
   ok "gc finished"
 }
@@ -344,8 +359,8 @@ cmd_doctor() {
   [ -n "$cur" ] || die "no current version; run hermes-t update first"
   [ -L "$HERMES_TERMUX_PREFIX/lib/hermes-agent" ] || die "$HERMES_TERMUX_PREFIX/lib/hermes-agent is not a symlink"
   target="$(readlink "$HERMES_TERMUX_PREFIX/lib/hermes-agent")"
-  [ "$target" = "$HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent" ] \
-    || die "lib/hermes-agent points to $target, expected $HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent"
+  [ "$target" = "$HERMES_TERMUX_ROOT/current/lib/hermes-agent" ] \
+    || die "lib/hermes-agent points to $target, expected $HERMES_TERMUX_ROOT/current/lib/hermes-agent"
   [ -x "$HERMES_TERMUX_BIN_DIR/hermes" ] || die "$HERMES_TERMUX_BIN_DIR/hermes is not executable"
   out="$(verify_current)" || die "hermes --version failed"
   ok "hermes launcher: $out"

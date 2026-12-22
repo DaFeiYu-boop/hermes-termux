@@ -59,14 +59,16 @@ hermes-t path                # 打印路径
 
 `hermes-t update` 只下载本仓库已经发布的 Release。新版本还没有 Release 时，需要先在本仓库 Actions 里触发 `Build Termux .deb`（输入官方 tag，例如 `v1.0.8`）。构建成功后工作流会创建 `termux-v<版本>` Release。
 
+`update`、`use`、`rollback`、`gc` 共用一把状态锁，同一时间只能运行一个。进程被强制结束时锁可能留下；错误信息会给出锁目录，确认没有 `hermes-t` 在运行后手动删除即可。
+
 ## 它是怎么运行的
 
 Hermes 官方 Termux 包内部使用固定的 `$PREFIX/lib/hermes-agent` 路径（venv 和解释器都按这个路径生成）。为了像 DSH 一样保留多个版本，本仓库：
 
 1. 把每个版本解压到 `~/.local/share/hermes-termux/versions/<版本>/lib/hermes-agent`；
-2. 让 `$PREFIX/lib/hermes-agent` 始终是一个指向当前版本的符号链接；
-3. 让 `$PREFIX/bin/hermes`、`hermes-agent`、`hermes-acp` 指向 `../lib/hermes-agent/bin/*`；
-4. 切换版本时只改变 `current` 和上述符号链接，`~/.hermes` 配置和会话不动。
+2. 让 `$PREFIX/lib/hermes-agent` 固定指向 `~/.local/share/hermes-termux/current/lib/hermes-agent`；
+3. 让 `$PREFIX/bin/hermes`、`hermes-agent`、`hermes-acp` 固定指向 `../lib/hermes-agent/bin/*`；
+4. 让 `current` 指向 `versions/<版本>`。切换时先创建临时链接，再用 `mv -Tf` 原子替换 `current`；命令链接完全不动，`~/.hermes` 配置和会话也不动。
 
 运行 `hermes update` 不会更新这套安装：包被标记为由包管理器管理。请用 `hermes-t update`。
 
@@ -74,10 +76,12 @@ Hermes 官方 Termux 包内部使用固定的 `$PREFIX/lib/hermes-agent` 路径�
 
 ```text
 .github/workflows/build-termux-deb.yml   # 从官方 tag 构建并发布原生 .deb
+.github/workflows/ci.yml                 # Shell 语法、ShellCheck 和管理器测试
 bin/hermes-t                             # 版本管理器
 lib/common.sh                            # 共用路径和校验函数
 install.sh                               # 安装/引导脚本
 VERSION                                  # 本仓库自身版本
+tests/manager.sh                         # 切换、锁和 gc 的回归测试
 ```
 
 ## 构建
