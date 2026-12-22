@@ -131,6 +131,35 @@ verify_current() {
   printf '%s\n' "$out" | head -n 1
 }
 
+switch_version_verified() {
+  local ver="$1" prev
+  prev="$(current_version || true)"
+  switch_version "$ver" >/dev/null
+  if verify_current >/dev/null; then
+    ok "current -> $ver"
+    return 0
+  fi
+
+  warn "Hermes $ver failed to start"
+  if [ -n "$prev" ] && [ "$prev" != "$ver" ] && version_present "$prev"; then
+    switch_version "$prev" >/dev/null || warn "failed to roll back to $prev"
+    warn "rolled back to $prev"
+  elif [ -z "$prev" ]; then
+    rm -f -- "$HERMES_TERMUX_ROOT/current" || true
+    warn "no previous version to roll back to"
+  fi
+  return 1
+}
+
+discard_failed_version() {
+  local ver="$1"
+  [ "$(current_version || true)" != "$ver" ] || return 0
+  [ -d "$(version_dir "$ver")" ] || return 0
+  if ! rm -rf -- "$(version_dir "$ver")"; then
+    warn "could not remove failed version directory: $(version_dir "$ver")"
+  fi
+}
+
 prune_versions() {
   local cur keep_count="${HERMES_TERMUX_KEEP:-1}" name listed=0 k d candidates
   local -a keep=()
@@ -141,7 +170,7 @@ prune_versions() {
     for name in "$@"; do
       [ -n "$name" ] || continue
       [ "$name" = "$cur" ] && continue
-      [ -d "$HERMES_TERMUX_ROOT/versions/$name" ] || continue
+      version_present "$name" || continue
       listed=0
       for k in ${keep[@]+"${keep[@]}"}; do [ "$k" = "$name" ] && listed=1; done
       [ "$listed" = "1" ] && continue
@@ -155,7 +184,7 @@ prune_versions() {
       [ -n "$name" ] || continue
       case "$name" in .tmp-*) continue ;; esac
       [ "$name" = "$cur" ] && continue
-      [ -d "$HERMES_TERMUX_ROOT/versions/$name" ] || continue
+      version_present "$name" || continue
       listed=0
       for k in ${keep[@]+"${keep[@]}"}; do [ "$k" = "$name" ] && listed=1; done
       [ "$listed" = "1" ] && continue
@@ -238,11 +267,16 @@ cmd_update() {
     if [ "$prev" = "$ver" ]; then
       # Also migrate a 0.1.0 direct link to the stable link layout here;
       # the common path is an update to the already-current version.
-      switch_version "$ver" >/dev/null
+      if ! switch_version_verified "$ver"; then
+        die "Hermes $ver is already current but failed verification"
+      fi
       ok "Hermes $ver is already installed and current"
     else
       log "Hermes $ver is already installed; switching"
-      switch_version "$ver"
+      if ! switch_version_verified "$ver"; then
+        discard_failed_version "$ver"
+        die "Hermes $ver failed verification"
+      fi
     fi
     return 0
   fi
@@ -287,13 +321,8 @@ cmd_update() {
   fi
   mv "$stage" "$(version_dir "$ver")"
 
-  switch_version "$ver"
-  if ! verify_current >/dev/null; then
-    warn "new version failed to start"
-    if [ -n "$prev" ]; then
-      switch_version "$prev" >/dev/null || true
-      warn "rolled back to $prev"
-    fi
+  if ! switch_version_verified "$ver"; then
+    discard_failed_version "$ver"
     die "Hermes $ver failed verification"
   fi
   prune_versions "$prev"
@@ -305,7 +334,10 @@ cmd_use() {
   require_standard_termux
   ensure_root
   acquire_state_lock
-  switch_version "$(normalize_version "$ver")"
+  ver="$(normalize_version "$ver")"
+  if ! switch_version_verified "$ver"; then
+    die "Hermes $ver failed verification; previous version restored"
+  fi
 }
 
 cmd_rollback() {
@@ -316,11 +348,13 @@ cmd_rollback() {
   cur="$(current_version || true)"
   prev="$(ls -1t "$HERMES_TERMUX_ROOT/versions" 2>/dev/null | while IFS= read -r n; do
     case "$n" in .tmp-*|"$cur"|'') continue ;; esac
-    [ -d "$HERMES_TERMUX_ROOT/versions/$n" ] && { printf '%s\n' "$n"; break; }
+    version_present "$n" && { printf '%s\n' "$n"; break; }
   done)"
   [ -n "$prev" ] || die "no previous version to roll back to"
   log "Rolling back $cur -> $prev"
-  switch_version "$prev"
+  if ! switch_version_verified "$prev"; then
+    die "Hermes $prev failed verification; current remains ${cur:-none}"
+  fi
 }
 
 cmd_versions() {

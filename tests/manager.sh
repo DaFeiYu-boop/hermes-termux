@@ -36,11 +36,13 @@ assert_eq() {
 }
 
 make_version() {
-  local version="$1" base name
+  local version="$1"
+  local rc="${2:-0}"
+  local base name
   base="$HERMES_TERMUX_ROOT/versions/$version/lib/hermes-agent/bin"
   mkdir -p "$base"
   for name in hermes hermes-agent hermes-acp; do
-    printf '#!/bin/sh\necho "fake-hermes %s"\n' "$version" > "$base/$name"
+    printf '#!/bin/sh\necho "fake-hermes %s"\nexit %s\n' "$version" "$rc" > "$base/$name"
     chmod +x "$base/$name"
   done
 }
@@ -123,5 +125,113 @@ fi
 grep -q 'state lock left by exited process' "$WORK/lock-stale.out" \
   || fail 'stale lock should explain how to recover'
 rm -rf -- "$HERMES_TERMUX_ROOT/.lock"
+
+printf '==> cached version that fails verification is rolled back and removed\n'
+make_version 1.2.0 1
+cat > "$WORK/stubs/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+done
+[ -n "$out" ] || exit 2
+printf 'HERMES_VERSION=%s\n' "${FAKE_HERMES_VERSION:-1.2.0}" > "$out"
+EOF
+chmod +x "$WORK/stubs/curl"
+
+if FAKE_HERMES_VERSION=1.2.0 bash "$MANAGER" update 1.2.0 >"$WORK/update-cached-broken.out" 2>&1; then
+  fail 'update should not report success for a cached version that fails verification'
+fi
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.1.0 \
+  'failed cached version should leave the previous version current'
+if [ -e "$HERMES_TERMUX_ROOT/versions/1.2.0" ]; then
+  fail 'failed cached version was not removed'
+fi
+if [ -e "$HERMES_TERMUX_ROOT/.lock" ]; then
+  fail 'state lock leaked after failed cached update'
+fi
+
+printf '==> failed freshly installed version is rolled back and removed\n'
+fake_sha="$(printf 'a%.0s' {1..64})"
+export FAKE_HERMES_VERSION=1.3.0
+export FAKE_HERMES_SHA="$fake_sha"
+export FAKE_INSTALLED_RC=1
+cat > "$WORK/stubs/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi
+done
+[ -n "$out" ] || exit 2
+version="${FAKE_HERMES_VERSION:?}"
+printf 'HERMES_VERSION=%s\nHERMES_DEB_NAME=fake_%s.deb\nHERMES_DEB_SHA256=%s\n' \
+  "$version" "$version" "${FAKE_HERMES_SHA:?}" > "$out"
+EOF
+cat > "$WORK/stubs/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+printf '%s  %s\n' "${FAKE_HERMES_SHA:?}" "$1"
+EOF
+cat > "$WORK/stubs/dpkg-deb" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = "-f" ]; then
+  printf '1024\n'
+  exit 0
+fi
+if [ "$1" = "-x" ]; then
+  mkdir -p "$3/pkg/lib/hermes-agent/bin"
+  for name in hermes hermes-agent hermes-acp; do
+    printf '#!/bin/sh\necho fake-hermes %s\nexit %s\n' "${FAKE_HERMES_VERSION:?}" "${FAKE_INSTALLED_RC:-1}" > "$3/pkg/lib/hermes-agent/bin/$name"
+    chmod +x "$3/pkg/lib/hermes-agent/bin/$name"
+  done
+  exit 0
+fi
+exit 99
+EOF
+chmod +x "$WORK/stubs/curl" "$WORK/stubs/sha256sum" "$WORK/stubs/dpkg-deb"
+
+if bash "$MANAGER" update 1.3.0 >"$WORK/update-fresh-broken.out" 2>&1; then
+  fail 'update should fail when the new Hermes cannot start'
+fi
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.1.0 \
+  'failed fresh install should restore the previous version'
+if [ -e "$HERMES_TERMUX_ROOT/versions/1.3.0" ]; then
+  fail 'failed fresh install left the version directory behind'
+fi
+if [ -e "$HERMES_TERMUX_ROOT/.lock" ]; then
+  fail 'state lock leaked after failed update'
+fi
+unset FAKE_HERMES_VERSION FAKE_HERMES_SHA FAKE_INSTALLED_RC
+
+printf '==> rollback skips incomplete versions\n'
+mkdir -p "$HERMES_TERMUX_ROOT/versions/1.4.0/lib/hermes-agent"
+run_manager rollback >"$WORK/rollback-incomplete.out" 2>&1
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.0.0 \
+  'rollback should skip an incomplete version'
+
+printf '==> use and rollback verify that the target starts\n'
+make_version 1.5.0 1
+if run_manager use 1.5.0 >"$WORK/use-broken.out" 2>&1; then
+  fail 'use should fail when the target Hermes cannot start'
+fi
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.0.0 \
+  'failed use should restore the previous version'
+if run_manager rollback >"$WORK/rollback-broken.out" 2>&1; then
+  fail 'rollback should fail when the selected Hermes cannot start'
+fi
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.0.0 \
+  'failed rollback should restore the version that was current'
+
+printf '==> successful update still switches and prunes invalid versions\n'
+export FAKE_HERMES_VERSION=1.6.0
+export FAKE_HERMES_SHA="$fake_sha"
+export FAKE_INSTALLED_RC=0
+run_manager update 1.6.0 >"$WORK/update-success.out" 2>&1
+assert_eq "$(basename "$(readlink "$HERMES_TERMUX_ROOT/current")")" 1.6.0 \
+  'successful update should switch to the new version'
+if [ -e "$HERMES_TERMUX_ROOT/versions/1.4.0" ]; then
+  fail 'prune should remove an incomplete version directory'
+fi
+assert_eq "$("$HERMES_TERMUX_BIN_DIR/hermes")" 'fake-hermes 1.6.0' \
+  'successful update should expose the new launcher'
 
 printf 'All manager tests passed.\n'
