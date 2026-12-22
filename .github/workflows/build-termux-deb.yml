@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Official Hermes Agent release tag (e.g. v1.0.7)
+        description: Official Hermes Agent release tag (e.g. v1.0.8)
         required: true
-        default: v1.0.7
+        default: v1.0.8
 
 permissions:
   contents: write
@@ -46,6 +46,41 @@ jobs:
           sha="$(git rev-parse HEAD)"
           echo "HERMES_RELEASE_COMMIT=$sha" >> "$GITHUB_ENV"
           echo "Building $HERMES_PAYLOAD_TAG at $sha" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Allow Android stable-ABI libpython dependency
+        # CPython 3.14.11 abi3 Android wheels link the generic libpython3.so.
+        # The v1.0.8 wheel repair only accepts the payload's versioned SONAME.
+        # Normalize that one name and leave the upstream import gate in place.
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("scripts/termux/python_linkage.py")
+          source = path.read_text(encoding="utf-8")
+          old = '''    foreign = [name for name in needed if name.startswith("libpython") and name != soname]
+              if foreign:
+                  raise RuntimeError(f"{extension.name} links a different interpreter: {foreign}")
+              if soname in needed:
+                  return False
+          '''
+          new = '''    foreign = [name for name in needed if name.startswith("libpython") and name not in (soname, "libpython3.so")]
+              if foreign:
+                  raise RuntimeError(f"{extension.name} links a different interpreter: {foreign}")
+              generic = [name for name in needed if name == "libpython3.so"]
+              if generic:
+                  for name in generic:
+                      subprocess.run(["patchelf", "--replace-needed", name, soname, str(extension)], check=True)
+                  return True
+              if soname in needed:
+                  return False
+          '''
+          if source.count(old) != 1:
+              raise SystemExit("upstream libpython check changed; review the v1.0.8 compatibility patch")
+          source = source.replace(old, new, 1)
+          compile(source, str(path), "exec")
+          path.write_text(source, encoding="utf-8")
+          PY
+          git diff -- scripts/termux/python_linkage.py
 
       - name: Set up the locked build toolchain
         uses: ./.github/actions/setup-pm
@@ -107,7 +142,7 @@ jobs:
             release.env \
             --repo "${{ github.repository }}" \
             --title "Hermes Agent ${{ inputs.tag }} for Termux aarch64" \
-            --notes "Built from official NousResearch/hermes-agent tag ${{ inputs.tag }} with the upstream Termux build action. Installable asset: .deb. Release metadata for hermes-t: release.env."
+            --notes "Built from official NousResearch/hermes-agent tag ${{ inputs.tag }} with the upstream Termux build action and a narrow v1.0.8 libpython3.so compatibility patch in the wheel linkage repair. All upstream offline import gates still run. Installable asset: .deb. Release metadata for hermes-t: release.env."
 
       - name: Upload the .deb
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1

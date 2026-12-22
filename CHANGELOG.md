@@ -8,6 +8,7 @@
 - 新增 `hermes-t uninstall`，清理管理器、版本、状态和托管链接，同时保留 `~/.hermes/`。
 - 切换后检测仍在运行的 Hermes 进程；发现时 `prune/gc` 暂缓删除旧版本，并提示停止后执行 `hermes-t gc`。
 - `gc` 还会清理失败安装/自更新留下的 staging 目录和 `*.hermes-termux.*` 临时链接；补充安装、自更新、卸载和进程保护回归测试。
+- 构建工作流兼容 CPython 3.14.11 的 Android `libpython3.so` 依赖，并把构建默认值及 README 示例更新到 `v1.0.8`。
 
 ## 0.1.1 — 2026-12-22
 
