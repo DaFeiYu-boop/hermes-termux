@@ -2,7 +2,9 @@
 # Shared helpers for hermes-termux. Sourced by bin/hermes-t and install.sh.
 set -euo pipefail
 
+# shellcheck disable=SC2034  # shared with scripts that source this file
 APP_NAME="hermes-termux"
+# shellcheck disable=SC2034  # shared with install.sh
 APP_VERSION="$(tr -d '[:space:]' < "${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/VERSION" 2>/dev/null || echo dev)"
 
 : "${HERMES_TERMUX_ROOT:=$HOME/.local/share/hermes-termux}"
@@ -14,9 +16,9 @@ APP_VERSION="$(tr -d '[:space:]' < "${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0
 
 if [ -t 1 ]; then
   C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YEL=$'\033[33m'
-  C_BLU=$'\033[34m'; C_DIM=$'\033[2m'; C_OFF=$'\033[0m'
+  C_BLU=$'\033[34m'; C_OFF=$'\033[0m'
 else
-  C_RED=''; C_GRN=''; C_YEL=''; C_BLU=''; C_DIM=''; C_OFF=''
+  C_RED=''; C_GRN=''; C_YEL=''; C_BLU=''; C_OFF=''
 fi
 
 log()  { printf '%s==>%s %s\n' "$C_BLU" "$C_OFF" "$*"; }
@@ -92,5 +94,57 @@ normalize_version() {
 }
 
 sha_is_valid() {
-  printf '%s' "$1" | grep -Eq '^[0-9a-f]{64}$'
+  local value="$1"
+  [ "${#value}" -eq 64 ] || return 1
+  case "$value" in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  return 0
+}
+
+state_lock_dir() {
+  printf '%s/.lock' "$HERMES_TERMUX_ROOT"
+}
+
+acquire_state_lock() {
+  local dir pid
+  dir="$(state_lock_dir)"
+  mkdir -p "$HERMES_TERMUX_ROOT"
+  if mkdir "$dir" 2>/dev/null; then
+    if ! printf '%s\n' "$$" > "$dir/pid"; then
+      rmdir "$dir" 2>/dev/null || true
+      die "cannot write state lock: $dir"
+    fi
+    return 0
+  fi
+  pid="$(cat "$dir/pid" 2>/dev/null || true)"
+  case "$pid" in
+    ''|*[!0-9]*)
+      die "state lock exists without a readable PID: $dir. If no hermes-t is running, remove that directory and retry."
+      ;;
+  esac
+  if kill -0 "$pid" 2>/dev/null; then
+    die "another hermes-t operation is running (pid $pid): $dir"
+  fi
+  die "state lock left by exited process $pid: $dir. If no hermes-t is running, remove that directory and retry."
+}
+
+release_state_lock() {
+  local dir pid
+  dir="$(state_lock_dir)"
+  pid="$(cat "$dir/pid" 2>/dev/null || true)"
+  if [ "$pid" = "$$" ]; then
+    rm -rf -- "$dir" || true
+  fi
+}
+
+replace_symlink_atomic() {
+  local target="$1" link="$2" tmp
+  tmp="$link.hermes-termux.$$"
+  mkdir -p "$(dirname "$link")"
+  ln -sfn "$target" "$tmp"
+  if ! mv -Tf "$tmp" "$link"; then
+    rm -f -- "$tmp" || true
+    die "cannot replace symlink: $link"
+  fi
 }
