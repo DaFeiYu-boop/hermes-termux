@@ -2,7 +2,7 @@
 # hermes-termux installer.
 #
 #   bash install.sh                    install/update the manager and latest Hermes release
-#   bash install.sh --version 1.0.7    install/update the manager and a specific Hermes release
+#   bash install.sh --version 1.0.8    install/update the manager and a specific Hermes release
 #   bash install.sh --no-hermes        only stage the manager and hermes-t command
 #   bash install.sh --ref <rev>        curl-pipe bootstrap: source branch, tag, or commit
 #   bash install.sh --sha256 <digest>  curl-pipe bootstrap: verify the source tarball

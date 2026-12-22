@@ -32,7 +32,7 @@ curl -fsSL --retry 5 --retry-all-errors \
 安装指定版本：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DaFeiYu-boop/hermes-termux/main/install.sh | bash -s -- --version 1.0.7
+curl -fsSL https://raw.githubusercontent.com/DaFeiYu-boop/hermes-termux/main/install.sh | bash -s -- --version 1.0.8
 ```
 
 固定到某个源码修订并校验 GitHub 归档（把两个占位符换成实际值）：
@@ -104,12 +104,14 @@ tests/install.sh                         # 原子安装、自更新、doctor 和
 
 ## 构建
 
-在 GitHub Actions 手动运行 `Build Termux .deb`，填入官方 tag，例如 `v1.0.7`。工作流会：
+在 GitHub Actions 手动运行 `Build Termux .deb`，填入官方 tag，例如 `v1.0.8`。工作流会：
 
 - checkout `NousResearch/hermes-agent` 指定 tag；
 - 使用上游的 `setup-pm` 和 `build-termux-deb` action；
 - 生成 `hermes-agent_<版本>-1_aarch64.deb` 和 `SHA256SUMS`；
 - 发布 `termux-v<版本>` Release，包含 `.deb`、`release.env`、`SHA256SUMS`。
+
+> v1.0.8 构建时加入了一个窄范围兼容补丁：CPython 3.14.11 的 Android abi3 wheel 会声明 `libpython3.so`，而上游 wheel 修复脚本只接受 payload 带版本号的 SONAME。工作流会把它规范化成 payload 自己的 SONAME，并继续运行上游的离线 import gate；上游修复后可移除。
 
 需要 `ubuntu-24.04-arm` ARM64 runner，首次构建可能较久。
 
