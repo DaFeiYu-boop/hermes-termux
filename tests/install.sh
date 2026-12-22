@@ -5,6 +5,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALLER="$REPO_ROOT/install.sh"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hermes-install-test.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT
+# GitHub's Ubuntu runner does not set TMPDIR; exercise the /tmp fallback.
+unset TMPDIR
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2

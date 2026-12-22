@@ -49,7 +49,14 @@ if [ -z "${BASH_SOURCE[0]:-}" ] || [ ! -f "${BASH_SOURCE[0]}" ]; then
     [ "${#SOURCE_SHA}" -eq 64 ] || { printf '[!!] invalid SHA-256: %s\n' "$SOURCE_SHA" >&2; exit 2; }
     command -v sha256sum >/dev/null 2>&1 || { printf '[!!] sha256sum is required to verify --sha256\n' >&2; exit 1; }
   fi
-  tmp="$(mktemp -d "${TMPDIR:-${PREFIX:-/data/data/com.termux/files/usr}/tmp}/hermes-termux.XXXXXX")"
+  tmp_base="${TMPDIR:-}"
+  if [ -z "$tmp_base" ] || [ ! -d "$tmp_base" ]; then
+    tmp_base="${PREFIX:-/data/data/com.termux/files/usr}/tmp"
+  fi
+  if [ ! -d "$tmp_base" ]; then
+    tmp_base=/tmp
+  fi
+  tmp="$(mktemp -d "$tmp_base/hermes-termux.XXXXXX")"
   trap 'rm -rf -- "$tmp"' EXIT
   curl -fsSL --retry 5 --retry-all-errors \
     "https://github.com/${REPO}/archive/${SOURCE_REF}.tar.gz" \
