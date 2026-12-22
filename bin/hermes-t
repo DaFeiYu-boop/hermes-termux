@@ -9,6 +9,8 @@
 #   hermes-t gc                  remove stale temp trees and extra old versions
 #   hermes-t doctor [--full]     check the launcher and links (--full runs hermes doctor)
 #   hermes-t path                print runtime paths
+#   hermes-t self-update [--ref rev] [--sha256 hex]  update the manager from GitHub
+#   hermes-t uninstall           remove the manager and links (keeps ~/.hermes)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -29,7 +31,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-  sed -n '3,10p' "$SELF" | sed 's/^# \{0,1\}//'
+  sed -n '4,13p' "$SELF" | sed 's/^# \{0,1\}//'
 }
 
 ensure_root() {
@@ -137,6 +139,7 @@ switch_version_verified() {
   switch_version "$ver" >/dev/null
   if verify_current >/dev/null; then
     ok "current -> $ver"
+    warn_if_running_hermes || true
     return 0
   fi
 
@@ -163,6 +166,10 @@ discard_failed_version() {
 prune_versions() {
   local cur keep_count="${HERMES_TERMUX_KEEP:-1}" name listed=0 k d candidates
   local -a keep=()
+  if running_hermes_pids >/dev/null; then
+    warn "Hermes is running; leaving old versions in place. Stop it, then run: hermes-t gc"
+    return 0
+  fi
   case "$keep_count" in ''|*[!0-9]*) keep_count=1 ;; esac
   cur="$(current_version || true)"
 
@@ -371,16 +378,27 @@ cmd_gc() {
   local d
   ensure_root
   acquire_state_lock
-  for d in "$HERMES_TERMUX_ROOT"/.tmp-update.*; do
+  for d in "$HERMES_TERMUX_ROOT"/.tmp-update.* \
+    "$HERMES_TERMUX_ROOT"/.tmp-install.* \
+    "$HERMES_TERMUX_ROOT"/.tmp-self-update.*; do
     [ -e "$d" ] || continue
     rm -rf -- "$d"
+  done
+  for d in "$HERMES_TERMUX_ROOT"/*.hermes-termux.* \
+    "$HERMES_TERMUX_ROOT"/bin/*.hermes-termux.* \
+    "$HERMES_TERMUX_ROOT"/lib/*.hermes-termux.* \
+    "$HERMES_TERMUX_ROOT"/managers/*.hermes-termux.* \
+    "$HERMES_TERMUX_PREFIX/bin"/*.hermes-termux.* \
+    "$HERMES_TERMUX_PREFIX/lib"/*.hermes-termux.*; do
+    [ -L "$d" ] || continue
+    rm -f -- "$d"
   done
   prune_versions
   ok "gc finished"
 }
 
 cmd_doctor() {
-  local full=0 cur target out
+  local full=0 cur target out name link
   while [ $# -gt 0 ]; do
     case "$1" in
       --full) full=1; shift ;;
@@ -391,17 +409,121 @@ cmd_doctor() {
   require_standard_termux
   cur="$(current_version || true)"
   [ -n "$cur" ] || die "no current version; run hermes-t update first"
+  version_present "$cur" || die "current version $cur is incomplete"
   [ -L "$HERMES_TERMUX_PREFIX/lib/hermes-agent" ] || die "$HERMES_TERMUX_PREFIX/lib/hermes-agent is not a symlink"
   target="$(readlink "$HERMES_TERMUX_PREFIX/lib/hermes-agent")"
   [ "$target" = "$HERMES_TERMUX_ROOT/current/lib/hermes-agent" ] \
     || die "lib/hermes-agent points to $target, expected $HERMES_TERMUX_ROOT/current/lib/hermes-agent"
-  [ -x "$HERMES_TERMUX_BIN_DIR/hermes" ] || die "$HERMES_TERMUX_BIN_DIR/hermes is not executable"
+  for name in hermes hermes-agent hermes-acp; do
+    if [ ! -f "$HERMES_TERMUX_ROOT/versions/$cur/lib/hermes-agent/bin/$name" ]; then
+      [ "$name" = hermes ] && die "version $cur has no hermes launcher"
+      warn "version $cur has no $name launcher; skipping"
+      continue
+    fi
+    link="$HERMES_TERMUX_BIN_DIR/$name"
+    [ -L "$link" ] || die "$link is not a symlink"
+    [ "$(readlink "$link")" = "../lib/hermes-agent/bin/$name" ] \
+      || die "$link has an unexpected target: $(readlink "$link")"
+    [ -x "$link" ] || die "$link is not executable"
+  done
   out="$(verify_current)" || die "hermes --version failed"
   ok "hermes launcher: $out"
   ok "current version: $cur"
   if [ "$full" = 1 ]; then
     "$HERMES_TERMUX_BIN_DIR/hermes" doctor "$@"
   fi
+}
+
+cmd_self_update() {
+  local ref="${HERMES_TERMUX_REF:-main}" sha="${HERMES_TERMUX_SHA256:-}" tmp src actual
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
+      --ref=*) ref="${1#*=}"; shift ;;
+      --sha256) sha="${2:?--sha256 needs a value}"; shift 2 ;;
+      --sha256=*) sha="${1#*=}"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  case "$ref" in
+    ''|-*|*..*|*//*|*[!0-9A-Za-z._/-]*) die "invalid source ref: $ref" ;;
+  esac
+  sha="$(printf '%s' "$sha" | tr 'A-F' 'a-f')"
+  if [ -n "$sha" ]; then
+    sha_is_valid "$sha" || die "invalid SHA-256: $sha"
+  fi
+  require_standard_termux
+  ensure_root
+  UPDATE_TMP="$(mktemp -d "$HERMES_TERMUX_ROOT/.tmp-self-update.XXXXXX")"
+  tmp="$UPDATE_TMP"
+  log "Fetching hermes-termux source at $ref"
+  if ! curl -fsSL --retry 5 --retry-all-errors \
+      "https://github.com/$HERMES_TERMUX_GH_REPO/archive/$ref.tar.gz" -o "$tmp/repo.tar.gz"; then
+    die "cannot fetch hermes-termux source at $ref"
+  fi
+  if [ -n "$sha" ]; then
+    actual="$(sha256sum "$tmp/repo.tar.gz" | awk '{print $1}')"
+    [ "$actual" = "$sha" ] || die "SHA-256 mismatch for source archive"
+  fi
+  tar -xzf "$tmp/repo.tar.gz" -C "$tmp"
+  src="$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'hermes-termux-*' -print -quit)"
+  [ -n "$src" ] && [ -f "$src/install.sh" ] || die "source archive has no installer"
+  bash "$src/install.sh" --no-hermes
+  ok "hermes-t manager updated from $ref"
+}
+
+cmd_uninstall() {
+  local link target name
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -y|--yes) shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+  case "$HERMES_TERMUX_ROOT" in
+    ''|'/'|"$HOME"|"$HERMES_TERMUX_PREFIX") die "refusing to remove unsafe root: $HERMES_TERMUX_ROOT" ;;
+  esac
+  if [ -d "$HERMES_TERMUX_ROOT" ]; then
+    acquire_state_lock
+  fi
+  if running_hermes_pids >/dev/null; then
+    warn "Hermes appears to be running; stop it for a clean uninstall."
+  fi
+  for name in hermes hermes-agent hermes-acp; do
+    link="$HERMES_TERMUX_BIN_DIR/$name"
+    if [ -L "$link" ]; then
+      if [ "$(readlink "$link")" = "../lib/hermes-agent/bin/$name" ]; then
+        rm -f -- "$link"
+      else
+        warn "leaving unmanaged link: $link"
+      fi
+    fi
+  done
+  link="$HERMES_TERMUX_PREFIX/lib/hermes-agent"
+  if [ -L "$link" ]; then
+    target="$(readlink "$link")"
+    case "$target" in
+      "$HERMES_TERMUX_ROOT/current/lib/hermes-agent"|"$HERMES_TERMUX_ROOT"/versions/*/lib/hermes-agent)
+        rm -f -- "$link"
+        ;;
+      *) warn "leaving unmanaged link: $link" ;;
+    esac
+  fi
+  link="$HERMES_TERMUX_BIN_DIR/hermes-t"
+  if [ -L "$link" ]; then
+    target="$(readlink "$link")"
+    if [ "$target" = "$HERMES_TERMUX_ROOT/bin/hermes-t" ]; then
+      rm -f -- "$link"
+    else
+      warn "leaving unmanaged link: $link"
+    fi
+  fi
+  if [ -d "$HERMES_TERMUX_ROOT" ]; then
+    rm -rf -- "$HERMES_TERMUX_ROOT"
+  fi
+  ok "hermes-termux uninstalled; $HOME/.hermes was kept"
 }
 
 cmd_path() {
@@ -421,6 +543,8 @@ case "${1:-status}" in
   gc) cmd_gc ;;
   doctor) shift; cmd_doctor "$@" ;;
   path) cmd_path ;;
+  self-update) shift; cmd_self_update "$@" ;;
+  uninstall) shift; cmd_uninstall "$@" ;;
   -h|--help|help) usage ;;
   *) die "unknown command: $1 (try: hermes-t help)" ;;
 esac
