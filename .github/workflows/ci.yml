@@ -26,18 +26,21 @@ jobs:
         run: |
           set -euo pipefail
           for path in install.sh bin/hermes-t lib/common.sh VERSION README.md \
-              .github/workflows/build-termux-deb.yml tests/manager.sh; do
+              .github/workflows/build-termux-deb.yml tests/manager.sh tests/install.sh; do
             test -f "$path" || { echo "::error::missing required file: $path"; exit 1; }
           done
 
       - name: Check Bash syntax
-        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh
+        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh
 
       - name: Run ShellCheck
         run: |
           shellcheck --version
           shellcheck -x -P SCRIPTDIR -S warning \
-            install.sh bin/hermes-t lib/common.sh tests/manager.sh
+            install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh
 
       - name: Run manager tests
         run: bash tests/manager.sh
+
+      - name: Run install tests
+        run: bash tests/install.sh

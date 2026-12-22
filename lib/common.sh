@@ -138,6 +138,32 @@ release_state_lock() {
   fi
 }
 
+running_hermes_pids() {
+  local p pid cmd found=0
+  [ -d /proc ] || return 1
+  for p in /proc/[0-9]*; do
+    pid="${p##*/}"
+    [ "$pid" = "$$" ] && continue
+    [ -r "$p/cmdline" ] || continue
+    cmd="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null || true)"
+    case " $cmd " in
+      *hermes-agent*|*"/bin/hermes "*)
+        printf '%s\n' "$pid"
+        found=1
+        ;;
+    esac
+  done
+  [ "$found" = 1 ]
+}
+
+warn_if_running_hermes() {
+  local pids
+  pids="$(running_hermes_pids 2>/dev/null | tr '\n' ' ' || true)"
+  [ -n "${pids% }" ] || return 1
+  warn "Hermes appears to be running (pid: ${pids% }); restart it after switching versions."
+  return 0
+}
+
 replace_symlink_atomic() {
   local target="$1" link="$2" tmp
   tmp="$link.hermes-termux.$$"

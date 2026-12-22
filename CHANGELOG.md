@@ -1,5 +1,14 @@
 # 变更记录
 
+## 0.2.0 — 2026-12-22
+
+- 管理器改为按内容寻址的完整 release 目录（`managers/<版本>-<哈希>/`），安装时先在临时目录准备，再用符号链接原子切换；安装过程也遵守状态锁，失败不会覆盖旧管理器。
+- `install.sh` 支持 `--ref` / `--sha256` 固定源码版本并校验 GitHub 归档；新增 `hermes-t self-update`，无需重跑整条 `curl | bash` 命令即可更新管理器。
+- `doctor` 现在检查 `current` 目录的完整性以及 `hermes`、`hermes-agent`、`hermes-acp` 三个启动器链接。
+- 新增 `hermes-t uninstall`，清理管理器、版本、状态和托管链接，同时保留 `~/.hermes/`。
+- 切换后检测仍在运行的 Hermes 进程；发现时 `prune/gc` 暂缓删除旧版本，并提示停止后执行 `hermes-t gc`。
+- `gc` 还会清理失败安装/自更新留下的 staging 目录和 `*.hermes-termux.*` 临时链接；补充安装、自更新、卸载和进程保护回归测试。
+
 ## 0.1.1 — 2026-12-22
 
 - 版本切换改为稳定的命令链接加原子替换 `current`，避免分步切换时的半安装状态。

@@ -90,13 +90,27 @@ run_manager doctor >/dev/null
 
 printf '==> gc removes leftover update trees and temporary versions\n'
 mkdir -p "$HERMES_TERMUX_ROOT/.tmp-update.test/tree"
+mkdir -p "$HERMES_TERMUX_ROOT/.tmp-install.test/tree"
+mkdir -p "$HERMES_TERMUX_ROOT/.tmp-self-update.test/tree"
 mkdir -p "$HERMES_TERMUX_ROOT/versions/.tmp-test/tree"
+ln -s /nonexistent "$HERMES_TERMUX_ROOT/current.hermes-termux.999"
+ln -s /nonexistent "$HERMES_TERMUX_PREFIX/lib/hermes-agent.hermes-termux.999"
 run_manager gc >/dev/null
 if [ -e "$HERMES_TERMUX_ROOT/.tmp-update.test" ]; then
   fail 'gc did not remove root .tmp-update.*'
 fi
+if [ -e "$HERMES_TERMUX_ROOT/.tmp-install.test" ]; then
+  fail 'gc did not remove root .tmp-install.*'
+fi
+if [ -e "$HERMES_TERMUX_ROOT/.tmp-self-update.test" ]; then
+  fail 'gc did not remove root .tmp-self-update.*'
+fi
 if [ -e "$HERMES_TERMUX_ROOT/versions/.tmp-test" ]; then
   fail 'gc did not remove versions/.tmp-*'
+fi
+if [ -L "$HERMES_TERMUX_ROOT/current.hermes-termux.999" ] \
+  || [ -L "$HERMES_TERMUX_PREFIX/lib/hermes-agent.hermes-termux.999" ]; then
+  fail 'gc did not remove temporary symlinks'
 fi
 assert_eq "$("$HERMES_TERMUX_BIN_DIR/hermes")" 'fake-hermes 1.1.0' 'gc should keep the current version'
 if [ -e "$HERMES_TERMUX_ROOT/.lock" ]; then
@@ -233,5 +247,33 @@ if [ -e "$HERMES_TERMUX_ROOT/versions/1.4.0" ]; then
 fi
 assert_eq "$("$HERMES_TERMUX_BIN_DIR/hermes")" 'fake-hermes 1.6.0' \
   'successful update should expose the new launcher'
+
+printf '==> gc defers old-version cleanup while Hermes is running\n'
+make_version 1.7.0 0
+bash -c 'exec -a "$1" sleep 60' _ \
+  "$HERMES_TERMUX_ROOT/versions/1.7.0/lib/hermes-agent/keepalive" &
+holder_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if grep -qa 'hermes-agent' "/proc/$holder_pid/cmdline" 2>/dev/null; then
+    break
+  fi
+  sleep 0.05
+done
+if ! run_manager gc >"$WORK/gc-running.out" 2>&1; then
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  fail 'gc should still succeed while deferring old-version cleanup'
+fi
+grep -q 'Hermes is running; leaving old versions in place' "$WORK/gc-running.out" \
+  || fail 'gc should explain why old versions were kept'
+if [ ! -d "$HERMES_TERMUX_ROOT/versions/1.0.0" ]; then
+  fail 'gc removed an old version while Hermes was running'
+fi
+kill "$holder_pid" 2>/dev/null || true
+wait "$holder_pid" 2>/dev/null || true
+run_manager gc >"$WORK/gc-after-running.out" 2>&1
+if [ -e "$HERMES_TERMUX_ROOT/versions/1.0.0" ]; then
+  fail 'gc should resume removing old versions after Hermes stops'
+fi
 
 printf 'All manager tests passed.\n'
