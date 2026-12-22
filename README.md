@@ -68,6 +68,7 @@ hermes-t path                # 打印路径
 hermes-t self-update         # 从 GitHub main 更新管理器（不下载 Hermes 版本）
 hermes-t self-update --ref <commit|tag> --sha256 <hex>
 hermes-t uninstall           # 删除管理器、命令链接和已装版本，但保留 ~/.hermes
+hermes-t dns-fix on|off|status  # 可选：启用/关闭 Hermes Python 的显式 DNS 解析
 ```
 
 `hermes-t update` 只下载本仓库已经发布的 Release。新版本还没有 Release 时，需要先在本仓库 Actions 里触发 `Build Termux .deb`（输入官方 tag，例如 `v1.0.8`）。构建成功后工作流会创建 `termux-v<版本>` Release。
@@ -75,6 +76,17 @@ hermes-t uninstall           # 删除管理器、命令链接和已装版本，�
 `update`、`use`、`rollback`、`gc`、安装（含 `self-update`）共用一把状态锁，同一时间只能运行一个变更操作。进程被强制结束时锁可能留下；错误信息会给出锁目录，确认没有 `hermes-t` 在运行后手动删除即可。
 
 `hermes-t self-update` 会下载并校验管理器源码，再用同一个原子安装流程替换 `hermes-t`；不会切换 Hermes 版本。它支持 `--ref` 和 `--sha256`，也可以设置 `HERMES_TERMUX_REF`、`HERMES_TERMUX_SHA256`。`uninstall` 会直接删除管理器和已安装版本，但保留 `~/.hermes/`；`-y`/`--yes` 也接受以方便脚本。`doctor` 会检查 `current` 是否完整，以及 `hermes`、`hermes-agent`、`hermes-acp` 三个命令链接。
+
+### Termux 的 DNS 解析失败（可选修复）
+
+某些 Android/Termux 环境里，bionic 的 `getaddrinfo()` 对 Termux UID 直接失败，表现为 `curl`、`apt`、`git` 等所有域名解析都报 `Could not resolve host`，但直接向 `223.5.5.5` 等 DNS 服务器查询正常（同一命令用 root 执行也可能正常）。这不是 `$PREFIX/etc/resolv.conf` 缺失的问题：bionic 不读取它。
+
+`hermes-t dns-fix on` 会启用一个**只作用于 Hermes 自带 Python** 的适配：仓库内置的 dnspython 2.9.2（ISC 许可）直接向 `223.5.5.5`、`119.29.29.29`（以及额外的 nameserver）查询，替换 Python 的 `socket.getaddrinfo`。它兼容 httpx/anyio 使用的 bytes 主机名和 `AI_ADDRCONFIG` 标志。
+
+- 默认关闭；只有执行过 `hermes-t dns-fix on` 才会生效；
+- 状态保存在 `~/.local/share/hermes-termux/python-dns.enabled`。启用后，`hermes-t update`、`use`、`rollback` 会在切换前自动把适配装进目标版本，升级不会丢；
+- `hermes-t dns-fix status` 查看状态，`hermes-t dns-fix off` 关闭，`HERMES_TERMUX_DNS_OFF=1` 可临时关闭；可用逗号分隔的 `HERMES_TERMUX_DNS_SERVERS` 指定优选的 DNS 服务器地址；
+- 它**不修 `curl`、`apt`、`git` 或 Hermes 启动的子进程**，也不会改 Android 系统 DNS。如果 `curl` 同样解析失败，`hermes-t update` / `self-update` 的下载仍会受影响，需要先恢复全局 DNS、给 curl 配置代理，或用已下载的文件本地安装。
 
 ## 它是怎么运行的
 
@@ -96,6 +108,7 @@ Hermes 官方 Termux 包内部使用固定的 `$PREFIX/lib/hermes-agent` 路径�
 .github/workflows/ci.yml                 # Shell 语法、ShellCheck、管理器和安装测试
 bin/hermes-t                             # 版本管理器
 lib/common.sh                            # 共用路径和校验函数
+lib/python-dns/                          # 可选 Hermes Python DNS 适配；内含 vendored dnspython 2.9.2
 install.sh                               # 安装/引导脚本
 VERSION                                  # 本仓库自身版本
 tests/manager.sh                         # 切换、锁和 gc 的回归测试
