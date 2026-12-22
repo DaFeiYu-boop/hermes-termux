@@ -11,6 +11,7 @@
 #   hermes-t path                print runtime paths
 #   hermes-t self-update [--ref rev] [--sha256 hex]  update the manager from GitHub
 #   hermes-t uninstall           remove the manager and links (keeps ~/.hermes)
+#   hermes-t dns-fix [on|off|status]  opt in to direct DNS for Hermes Python
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -31,7 +32,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-  sed -n '4,13p' "$SELF" | sed 's/^# \{0,1\}//'
+  sed -n '4,14p' "$SELF" | sed 's/^# \{0,1\}//'
 }
 
 ensure_root() {
@@ -135,6 +136,11 @@ verify_current() {
 
 switch_version_verified() {
   local ver="$1" prev
+  version_present "$ver" || die "version $ver is not installed"
+  if python_dns_enabled && ! install_python_dns_assets "$ver"; then
+    warn "Python DNS adapter is enabled but could not be installed for Hermes $ver"
+    return 1
+  fi
   prev="$(current_version || true)"
   switch_version "$ver" >/dev/null
   if verify_current >/dev/null; then
@@ -534,6 +540,56 @@ cmd_path() {
   printf 'hermes-t : %s\n' "$HERMES_TERMUX_BIN_DIR/hermes-t"
 }
 
+cmd_dns_fix() {
+  local action="${1:-status}" cur was_enabled=0 site
+  [ $# -le 1 ] || die "usage: hermes-t dns-fix [on|off|status]"
+  case "$action" in
+    -h|--help) usage; exit 0 ;;
+    on|enable) ;;
+    off|disable) ;;
+    status) ;;
+    *) die "unknown dns-fix action: $action (try: hermes-t help)" ;;
+  esac
+
+  require_standard_termux
+  ensure_root
+  acquire_state_lock
+  case "$action" in
+    on|enable)
+      python_dns_enabled && was_enabled=1
+      : > "$(python_dns_enabled_file)"
+      cur="$(current_version || true)"
+      if [ -n "$cur" ] && version_present "$cur"; then
+        if ! switch_version_verified "$cur"; then
+          [ "$was_enabled" = 1 ] || rm -f -- "$(python_dns_enabled_file)"
+          die "Hermes $cur failed verification with the Python DNS adapter enabled"
+        fi
+      fi
+      ok "Python DNS adapter enabled; new Hermes processes will use its resolver"
+      ;;
+    off|disable)
+      rm -f -- "$(python_dns_enabled_file)"
+      ok "Python DNS adapter disabled; new Hermes processes use the Android resolver"
+      ;;
+    status)
+      if python_dns_enabled; then
+        printf 'python-dns: enabled\n'
+        cur="$(current_version || true)"
+        if [ -n "$cur" ] && python_dns_site_dir "$cur" >/dev/null 2>&1; then
+          site="$(python_dns_site_dir "$cur")"
+          if [ -f "$site/hermes_termux_dns.pth" ] && [ -f "$site/hermes_termux_dns.py" ]; then
+            printf 'current adapter: installed (%s)\n' "$cur"
+          else
+            printf 'current adapter: not installed (%s)\n' "$cur"
+          fi
+        fi
+      else
+        printf 'python-dns: disabled (enable with: hermes-t dns-fix on)\n'
+      fi
+      ;;
+  esac
+}
+
 case "${1:-status}" in
   status) cmd_status ;;
   update) shift; cmd_update "$@" ;;
@@ -545,6 +601,7 @@ case "${1:-status}" in
   path) cmd_path ;;
   self-update) shift; cmd_self_update "$@" ;;
   uninstall) shift; cmd_uninstall "$@" ;;
+  dns-fix) shift; cmd_dns_fix "$@" ;;
   -h|--help|help) usage ;;
   *) die "unknown command: $1 (try: hermes-t help)" ;;
 esac

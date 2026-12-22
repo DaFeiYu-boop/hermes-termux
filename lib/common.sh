@@ -56,6 +56,47 @@ version_present() {
   [ -f "$dir/lib/hermes-agent/bin/hermes" ]
 }
 
+python_dns_asset_dir() {
+  printf '%s/python-dns' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+}
+
+python_dns_enabled_file() {
+  printf '%s/python-dns.enabled' "$HERMES_TERMUX_ROOT"
+}
+
+python_dns_enabled() {
+  [ -f "$(python_dns_enabled_file)" ]
+}
+
+python_dns_site_dir() {
+  local base path
+  base="$(version_dir "$1")/lib/hermes-agent/venv/lib"
+  for path in "$base"/python*/site-packages; do
+    if [ -d "$path" ]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Copy the opt-in Hermes Python DNS adapter into one version. dnspython lives
+# under a private directory so an upstream/user-installed dns package is never
+# overwritten. The module itself stays dormant unless the root marker exists.
+install_python_dns_assets() {
+  local ver="$1" site asset vendor
+  site="$(python_dns_site_dir "$ver")" || return 1
+  asset="$(python_dns_asset_dir)"
+  [ -d "$asset/dns" ] && [ -f "$asset/hermes_termux_dns.py" ] || return 1
+  vendor="$site/hermes_termux_dns_vendor"
+  mkdir -p "$site" || return 1
+  rm -rf -- "$vendor" || return 1
+  mkdir -p "$vendor" || return 1
+  cp -R -- "$asset/dns" "$vendor/dns" || return 1
+  cp -- "$asset/hermes_termux_dns.py" "$site/hermes_termux_dns.py" || return 1
+  printf 'import hermes_termux_dns\n' > "$site/hermes_termux_dns.pth" || return 1
+}
+
 latest_release_env_url() {
   printf 'https://github.com/%s/releases/latest/download/release.env' "$HERMES_TERMUX_GH_REPO"
 }

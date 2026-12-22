@@ -276,4 +276,33 @@ if [ -e "$HERMES_TERMUX_ROOT/versions/1.0.0" ]; then
   fail 'gc should resume removing old versions after Hermes stops'
 fi
 
+printf '==> dns-fix opt-in persists when switching versions\n'
+mkdir -p "$HERMES_TERMUX_ROOT/versions/1.6.0/lib/hermes-agent/venv/lib/python3.14/site-packages"
+run_manager dns-fix on >"$WORK/dns-on.out" 2>&1
+[ -f "$HERMES_TERMUX_ROOT/python-dns.enabled" ] || fail 'dns-fix on did not create its marker'
+site="$HERMES_TERMUX_ROOT/versions/1.6.0/lib/hermes-agent/venv/lib/python3.14/site-packages"
+[ -f "$site/hermes_termux_dns.pth" ] || fail 'dns-fix on did not install the .pth'
+[ -f "$site/hermes_termux_dns.py" ] || fail 'dns-fix on did not install the module'
+[ -f "$site/hermes_termux_dns_vendor/dns/resolver.py" ] \
+  || fail 'dns-fix on did not install the vendored dnspython'
+status_out="$(run_manager dns-fix status)"
+case "$status_out" in
+  *'python-dns: enabled'*'current adapter: installed (1.6.0)'*) ;;
+  *) fail "dns-fix status should report the installed adapter: $status_out" ;;
+esac
+
+make_version 1.8.0 0
+mkdir -p "$HERMES_TERMUX_ROOT/versions/1.8.0/lib/hermes-agent/venv/lib/python3.14/site-packages"
+run_manager use 1.8.0 >/dev/null
+[ -f "$HERMES_TERMUX_ROOT/versions/1.8.0/lib/hermes-agent/venv/lib/python3.14/site-packages/hermes_termux_dns.pth" ] \
+  || fail 'switching versions should reinstall the enabled Python DNS adapter'
+
+run_manager dns-fix off >"$WORK/dns-off.out" 2>&1
+[ ! -e "$HERMES_TERMUX_ROOT/python-dns.enabled" ] || fail 'dns-fix off did not remove its marker'
+make_version 1.9.0 0
+mkdir -p "$HERMES_TERMUX_ROOT/versions/1.9.0/lib/hermes-agent/venv/lib/python3.14/site-packages"
+run_manager use 1.9.0 >/dev/null
+[ ! -e "$HERMES_TERMUX_ROOT/versions/1.9.0/lib/hermes-agent/venv/lib/python3.14/site-packages/hermes_termux_dns.pth" ] \
+  || fail 'a disabled Python DNS adapter should not be installed'
+
 printf 'All manager tests passed.\n'

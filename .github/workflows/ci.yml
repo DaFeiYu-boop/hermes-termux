@@ -26,21 +26,26 @@ jobs:
         run: |
           set -euo pipefail
           for path in install.sh bin/hermes-t lib/common.sh VERSION README.md \
-              .github/workflows/build-termux-deb.yml tests/manager.sh tests/install.sh; do
+              lib/python-dns/hermes_termux_dns.py lib/python-dns/dns/resolver.py \
+              .github/workflows/build-termux-deb.yml tests/manager.sh tests/install.sh \
+              tests/python-dns.sh tests/python-dns.py; do
             test -f "$path" || { echo "::error::missing required file: $path"; exit 1; }
           done
 
       - name: Check Bash syntax
-        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh
+        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh
 
       - name: Run ShellCheck
         run: |
           shellcheck --version
           shellcheck -x -P SCRIPTDIR -S warning \
-            install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh
+            install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh
 
       - name: Run manager tests
         run: bash tests/manager.sh
 
       - name: Run install tests
         run: bash tests/install.sh
+
+      - name: Run Python DNS tests
+        run: bash tests/python-dns.sh

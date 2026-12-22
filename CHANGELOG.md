@@ -1,5 +1,12 @@
 # 变更记录
 
+## 0.3.0 — 2026-12-23
+
+- 新增可选的 Python DNS 适配：`hermes-t dns-fix on|off|status`。它用仓库内 vendored 的 dnspython 2.9.2（ISC 许可）直接查询 DNS，修复 Termux 的 bionic `getaddrinfo` 失败时 Hermes Python 无法解析域名的问题。
+- 适配默认关闭，状态记在 `~/.local/share/hermes-termux/python-dns.enabled`；启用后 `update`、`use`、`rollback` 在切换前自动把适配装到目标版本，升级和回滚不会丢失。
+- 适配兼容 httpx/anyio 传入的 bytes 主机名和 `AI_ADDRCONFIG` 标志；只作用于 Hermes 的 Python 进程，不改 Android 系统 DNS，也不修 `curl`/`apt`/`git` 等子进程。
+- 补充 README 的故障说明和 `dns-fix` 用法。
+
 ## 0.2.0 — 2026-12-22
 
 - 管理器改为按内容寻址的完整 release 目录（`managers/<版本>-<哈希>/`），安装时先在临时目录准备，再用符号链接原子切换；安装过程也遵守状态锁，失败不会覆盖旧管理器。
