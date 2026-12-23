@@ -13,6 +13,9 @@ APP_VERSION="$(tr -d '[:space:]' < "${ROOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0
 : "${HERMES_TERMUX_GH_REPO:=DaFeiYu-boop/hermes-termux}"
 # Number of previous versions to keep for rollback (current is always kept).
 : "${HERMES_TERMUX_KEEP:=1}"
+: "${HERMES_TERMUX_SVDIR:=${SVDIR:-$HERMES_TERMUX_PREFIX/var/service}}"
+: "${HERMES_TERMUX_LOGDIR:=${LOGDIR:-$HERMES_TERMUX_PREFIX/var/log}}"
+: "${HERMES_TERMUX_BOOT_DIR:=$HOME/.termux/boot}"
 
 if [ -t 1 ]; then
   C_RED=$'\033[31m'; C_GRN=$'\033[32m'; C_YEL=$'\033[33m'
@@ -36,6 +39,28 @@ require_standard_termux() {
   command -v curl >/dev/null 2>&1 || die "curl is required (pkg install curl)"
   command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required (part of dpkg)"
   command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required (coreutils)"
+}
+
+require_runit_tools() {
+  local missing="" c
+  for c in sv runsvdir svlogd service-daemon; do
+    command -v "$c" >/dev/null 2>&1 || missing="$missing $c"
+  done
+  [ -z "$missing" ] || die "termux-services (runit) is required — missing:$missing. Install with: pkg install -y termux-services"
+}
+
+render_service_template() {
+  local src="$1" dst="$2" tmp
+  [ -f "$src" ] || die "missing service template: $src"
+  tmp="$dst.hermes-termux.$$"
+  sed -e "s|@PREFIX@|$HERMES_TERMUX_PREFIX|g" \
+      -e "s|@HOME@|$HOME|g" \
+      -e "s|@SVDIR@|$HERMES_TERMUX_SVDIR|g" \
+      -e "s|@LOGDIR@|$HERMES_TERMUX_LOGDIR|g" \
+      -e "s|@HERMES_HOME@|${HERMES_HOME:-$HOME/.hermes}|g" \
+      "$src" > "$tmp"
+  chmod 755 "$tmp"
+  mv -f -- "$tmp" "$dst"
 }
 
 version_dir() {

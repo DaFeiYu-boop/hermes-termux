@@ -28,22 +28,27 @@ jobs:
           for path in install.sh bin/hermes-t lib/common.sh VERSION README.md \
               lib/node-execpath-fix.cjs tests/node-execpath.cjs \
               lib/python-dns/hermes_termux_dns.py lib/python-dns/dns/resolver.py \
+              lib/gateway-service-run.tmpl lib/gateway-service-log-run.tmpl \
+              lib/termux-boot-gateway.tmpl tests/service.sh \
               .github/workflows/build-termux-deb.yml tests/manager.sh tests/install.sh \
               tests/python-dns.sh tests/python-dns.py; do
             test -f "$path" || { echo "::error::missing required file: $path"; exit 1; }
           done
 
       - name: Check Bash syntax
-        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh
+        run: bash -n install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh tests/service.sh lib/gateway-service-run.tmpl lib/gateway-service-log-run.tmpl lib/termux-boot-gateway.tmpl
 
       - name: Run ShellCheck
         run: |
           shellcheck --version
           shellcheck -x -P SCRIPTDIR -S warning \
-            install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh
+            install.sh bin/hermes-t lib/common.sh tests/manager.sh tests/install.sh tests/python-dns.sh tests/service.sh
 
       - name: Run manager tests
         run: bash tests/manager.sh
+
+      - name: Run service tests
+        run: bash tests/service.sh
 
       - name: Run Node execPath preload tests
         run: node tests/node-execpath.cjs

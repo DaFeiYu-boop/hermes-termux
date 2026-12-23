@@ -1,0 +1,10 @@
+#!@PREFIX@/bin/sh
+# runit service: Hermes gateway (written by `hermes-t service install`).
+# --external-supervisor: restarts from inside a chat exit back to runit instead
+# of spawning a detached replacement.
+export PATH="@PREFIX@/bin:$PATH"
+export HOME="@HOME@"
+export HERMES_HOME="@HERMES_HOME@"
+cd "$HOME" || exit 1
+exec 2>&1
+exec hermes --profile default gateway run --external-supervisor

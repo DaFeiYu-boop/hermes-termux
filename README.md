@@ -70,6 +70,7 @@ hermes-t self-update --ref <commit|tag> --sha256 <hex>
 hermes-t uninstall           # 删除管理器、命令链接和已装版本，但保留 ~/.hermes
 hermes-t dns-fix on|off|status  # 可选：启用/关闭 Hermes Python 的显式 DNS 解析
 hermes-t webapp [args...]     # 启动 Hermes Webapp，并自动加载 Termux 的 Node execPath 修复
+hermes-t service install|status|restart|logs|uninstall  # 可选：用 termux-services(runit) 托管网关
 ```
 
 `hermes-t update` 只下载本仓库已经发布的 Release。新版本还没有 Release 时，需要先在本仓库 Actions 里触发 `Build Termux .deb`（输入官方 tag，例如 `v1.0.8`）。构建成功后工作流会创建 `termux-v<版本>` Release。
@@ -135,12 +136,16 @@ Hermes 官方 Termux 包内部使用固定的 `$PREFIX/lib/hermes-agent` 路径�
 bin/hermes-t                             # 版本管理器
 lib/common.sh                            # 共用路径和校验函数
 lib/node-execpath-fix.cjs                # `hermes-t webapp` 加载的 Termux Node execPath preload
+lib/gateway-service-run.tmpl             # runit 服务 `run` 模板（`hermes-t service install`）
+lib/gateway-service-log-run.tmpl         # runit `log/run` 模板
+lib/termux-boot-gateway.tmpl             # Termux:Boot 启动脚本模板
 lib/python-dns/                          # 可选 Hermes Python DNS 适配；内含 vendored dnspython 2.9.2
 install.sh                               # 安装/引导脚本
 VERSION                                  # 本仓库自身版本
 tests/manager.sh                         # 切换、锁和 gc 的回归测试
 tests/node-execpath.cjs                  # Node execPath preload 单元测试
 tests/install.sh                         # 原子安装、自更新、doctor 和卸载测试
+tests/service.sh                         # `hermes-t service` 模板渲染、幂等、卸载和缺依赖测试
 ```
 
 ## 构建
@@ -166,6 +171,15 @@ tests/install.sh                         # 原子安装、自更新、doctor 和
 ## 把网关托管到 runit（可选）
 
 网关默认是手动进程；想让它在崩溃后自动重启、开机自启，可以用 Termux 官方的 `termux-services`（runit）。它比轮询式的 watchdog 更可靠，此时重启网关也用 `sv restart hermes-gateway`，绕开上面的 `gateway restart` 不停止旧进程的问题。
+
+最简单的方式是用管理器一键写入服务定义和 Termux:Boot 启动脚本（不会自动安装 `termux-services`，已有非本工具生成的启动脚本默认不覆盖，`--force` 强制替换）：
+
+```sh
+pkg install -y termux-services
+hermes-t service install    # 之后可用: hermes-t service status|restart|logs|uninstall
+```
+
+`hermes-t service restart` 等价于 `sv restart hermes-gateway`；注意它会在会话进行中立即重启网关（当前回合会被中断），交互式会话里建议稍后再执行。下面是 `service install` 手工等价的做法，便于理解或自行调整：
 
 ```sh
 pkg install -y termux-services

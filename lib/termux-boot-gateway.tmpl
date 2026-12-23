@@ -1,0 +1,48 @@
+#!@PREFIX@/bin/sh
+# Termux:Boot script: start runit (termux-services) and the hermes-gateway
+# service. Written by `hermes-t service install`.
+PREFIX="@PREFIX@"
+export PATH="$PREFIX/bin:$PATH"
+export HOME="@HOME@"
+export SVDIR="@SVDIR@"
+export LOGDIR="@LOGDIR@"
+HERMES_HOME="@HERMES_HOME@"
+
+termux-wake-lock 2>/dev/null || true
+mkdir -p "$HERMES_HOME/logs"
+
+# Wait up to ~2 min for Wi-Fi so platform adapters connect at boot.
+i=0
+while [ "$i" -lt 24 ]; do
+  if /system/bin/ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 5
+done
+
+command -v sv >/dev/null 2>&1 || exit 0
+
+runsvdir_running=0
+if command -v pgrep >/dev/null 2>&1 && pgrep -x runsvdir >/dev/null 2>&1; then
+  runsvdir_running=1
+fi
+
+if [ "$runsvdir_running" = 0 ]; then
+  # Clear a gateway started from an unmarked tree so the supervised one
+  # inherits the Termux/KernelSU mark.
+  for d in /proc/[0-9]*; do
+    cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || continue
+    case "$cmd" in
+      *hermes_cli.main*gateway\ run*)
+        pid=${d#/proc/}
+        if [ "$pid" != "$$" ]; then kill "$pid" 2>/dev/null || true; fi
+        ;;
+    esac
+  done
+  sleep 2
+  service-daemon start >> "$HERMES_HOME/logs/boot-gateway.log" 2>&1 || true
+fi
+
+rm -f "$SVDIR/hermes-gateway/down"
+sv up hermes-gateway >> "$HERMES_HOME/logs/boot-gateway.log" 2>&1 || true

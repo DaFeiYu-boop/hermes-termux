@@ -13,6 +13,7 @@
 #   hermes-t uninstall           remove the manager and links (keeps ~/.hermes)
 #   hermes-t dns-fix [on|off|status]  opt in to direct DNS for Hermes Python
 #   hermes-t webapp [args...]    run Hermes Webapp with the Termux Node execPath fix
+#   hermes-t service [action]    supervise the gateway with runit (termux-services)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -33,7 +34,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-  sed -n '4,15p' "$SELF" | sed 's/^# \{0,1\}//'
+  sed -n '4,16p' "$SELF" | sed 's/^# \{0,1\}//'
 }
 
 ensure_root() {
@@ -605,6 +606,120 @@ cmd_webapp() {
   exec "$hermes" webapp "$@"
 }
 
+
+cmd_service() {
+  local action="${1:-status}" arg2="${2:-}"
+  local svdir="$HERMES_TERMUX_SVDIR" logdir="$HERMES_TERMUX_LOGDIR"
+  local svc_dir="$svdir/hermes-gateway" boot_file="$HERMES_TERMUX_BOOT_DIR/10-hermes-gateway.sh"
+  local hermes_home="${HERMES_HOME:-$HOME/.hermes}" lines file
+  case "$action" in
+    -h|--help) usage; exit 0 ;;
+    install|status|restart|logs|uninstall) ;;
+    *) die "unknown service action: $action (try: hermes-t help)" ;;
+  esac
+
+  case "$action" in
+    install)
+      [ $# -le 2 ] || die "usage: hermes-t service install [--force]"
+      case "$arg2" in ''|--force) ;; *) die "unknown option: $arg2" ;; esac
+      require_standard_termux
+      [ -x "$HERMES_TERMUX_BIN_DIR/hermes" ] || die "Hermes is not installed (run: hermes-t update)"
+      require_runit_tools
+      ensure_root
+      acquire_state_lock
+      mkdir -p "$svc_dir/log" "$HERMES_TERMUX_BOOT_DIR" "$hermes_home/logs"
+      render_service_template "$ROOT_DIR/lib/gateway-service-run.tmpl" "$svc_dir/run"
+      render_service_template "$ROOT_DIR/lib/gateway-service-log-run.tmpl" "$svc_dir/log/run"
+      rm -f -- "$svc_dir/down"
+      ok "runit service written: $svc_dir"
+      if [ -e "$boot_file" ] && ! grep -q 'hermes-t service install' "$boot_file" 2>/dev/null; then
+        if [ "$arg2" = "--force" ]; then
+          render_service_template "$ROOT_DIR/lib/termux-boot-gateway.tmpl" "$boot_file"
+          ok "boot script replaced: $boot_file"
+        else
+          warn "existing boot script left untouched: $boot_file (re-run with --force to replace)"
+        fi
+      else
+        render_service_template "$ROOT_DIR/lib/termux-boot-gateway.tmpl" "$boot_file"
+        ok "boot script written: $boot_file"
+      fi
+      if command -v pgrep >/dev/null 2>&1 && pgrep -x runsvdir >/dev/null 2>&1; then
+        if SVDIR="$svdir" LOGDIR="$logdir" sv up hermes-gateway >/dev/null 2>&1; then
+          ok "service started (sv up hermes-gateway)"
+        else
+          warn "runit is running but 'sv up hermes-gateway' failed; check: sv status hermes-gateway"
+        fi
+      else
+        log "runit is not running yet; the Termux:Boot script starts it on boot (or run: sh $boot_file)"
+      fi
+      ok "gateway supervision installed — restart with: hermes-t service restart"
+      ;;
+    status)
+      [ $# -le 1 ] || die "usage: hermes-t service status"
+      printf 'service dir: %s\n' "$svc_dir"
+      if [ -d "$svc_dir" ]; then
+        printf 'installed  : yes\n'
+      else
+        printf 'installed  : no (run: hermes-t service install)\n'
+      fi
+      if [ -f "$boot_file" ]; then
+        printf 'boot script: %s\n' "$boot_file"
+      else
+        printf 'boot script: missing (run: hermes-t service install)\n'
+      fi
+      if [ -d "$svc_dir" ] && command -v sv >/dev/null 2>&1; then
+        printf 'runit      : '
+        SVDIR="$svdir" LOGDIR="$logdir" sv status hermes-gateway 2>&1 || true
+      elif ! command -v sv >/dev/null 2>&1; then
+        printf 'runit      : termux-services not installed (pkg install -y termux-services)\n'
+      fi
+      ;;
+    restart)
+      [ $# -le 1 ] || die "usage: hermes-t service restart"
+      require_runit_tools
+      [ -d "$svc_dir" ] || die "service is not installed (run: hermes-t service install)"
+      if SVDIR="$svdir" LOGDIR="$logdir" sv status hermes-gateway >/dev/null 2>&1; then
+        SVDIR="$svdir" LOGDIR="$logdir" sv restart hermes-gateway
+      else
+        SVDIR="$svdir" LOGDIR="$logdir" sv up hermes-gateway
+      fi
+      ok "hermes-gateway restarted"
+      ;;
+    logs)
+      lines="${arg2:-100}"
+      case "$lines" in ''|*[!0-9]*) die "invalid line count: $lines" ;; esac
+      [ $# -le 2 ] || die "usage: hermes-t service logs [lines]"
+      file="$hermes_home/logs/sv/current"
+      [ -f "$file" ] || die "no runit logs yet: $file"
+      tail -n "$lines" "$file"
+      ;;
+    uninstall)
+      [ $# -le 1 ] || die "usage: hermes-t service uninstall"
+      if [ -d "$HERMES_TERMUX_ROOT" ]; then
+        acquire_state_lock
+      fi
+      if [ -d "$svc_dir" ]; then
+        if command -v sv >/dev/null 2>&1; then
+          SVDIR="$svdir" LOGDIR="$logdir" sv down hermes-gateway >/dev/null 2>&1 || true
+        fi
+        rm -rf -- "$svc_dir"
+        ok "removed runit service: $svc_dir"
+      else
+        log "runit service not installed"
+      fi
+      if [ -f "$boot_file" ]; then
+        if grep -q 'hermes-t service install' "$boot_file" 2>/dev/null; then
+          rm -f -- "$boot_file"
+          ok "removed boot script: $boot_file"
+        else
+          warn "leaving unmanaged boot script: $boot_file"
+        fi
+      fi
+      ok "gateway supervision removed (Hermes and termux-services were kept)"
+      ;;
+  esac
+}
+
 case "${1:-status}" in
   status) cmd_status ;;
   update) shift; cmd_update "$@" ;;
@@ -618,6 +733,7 @@ case "${1:-status}" in
   uninstall) shift; cmd_uninstall "$@" ;;
   dns-fix) shift; cmd_dns_fix "$@" ;;
   webapp) shift; cmd_webapp "$@" ;;
+  service) shift; cmd_service "$@" ;;
   -h|--help|help) usage ;;
   *) die "unknown command: $1 (try: hermes-t help)" ;;
 esac

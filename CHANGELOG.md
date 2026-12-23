@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.5.0 — 2026-12-23
+
+- 新增 `hermes-t service install|status|restart|logs|uninstall`：把网关注册为 termux-services（runit）服务并写入 Termux:Boot 启动脚本。不自动安装 `termux-services`（缺少时给出 `pkg install` 提示）；已有非本工具生成的启动脚本默认不覆盖，`--force` 才替换；`restart` 走 `sv restart hermes-gateway`，绕开 `hermes gateway restart` 在 pid 记录缺失时不停旧进程的问题。
+- 新增 `lib/gateway-service-run.tmpl`、`lib/gateway-service-log-run.tmpl`、`lib/termux-boot-gateway.tmpl` 模板和 `tests/service.sh` 回归测试；CI 增加对应语法、ShellCheck 和测试步骤。
+- README 的「把网关托管到 runit（可选）」补充 `hermes-t service install` 用法，并保留手工配置说明。
+
 ## 0.4.1 — 2026-12-23
 
 - README 新增「常见问题（FAQ）」：插件 `enable` 卡在 `uv sync`、`gateway restart` 不停旧进程、KernelSU 下 `su` 与 Termux:Boot 签名要求、`gh auth setup-git` 凭据路径错误。
