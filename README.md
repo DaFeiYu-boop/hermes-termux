@@ -159,9 +159,47 @@ tests/install.sh                         # 原子安装、自更新、doctor 和
 ## 常见问题（FAQ）
 
 - **`hermes plugins enable <插件>` 失败，报 `venv: uv sync exited 1` / `aarch64-linux-android-clang: Permission denied`**：Termux 没装 C 编译器，PM 的依赖校验过不去。若插件所需依赖已在 Hermes 自带 venv 里（看插件 `plugin.yaml`/`pyproject.toml`，再查 `versions/<版本>/lib/hermes-agent/venv/lib/python3.14/site-packages`），可绕过 gate：`hermes config set plugins.enabled '["插件名"]'`，再让运行中的网关重载（`hermes_cli.plugins_activation.reload_running_gateway()`）或重启网关。
-- **`hermes gateway restart --detach -y` 只打印 "Starting gateway... ✓ Started the gateway in the background"，没有 "✓ Stopped gateway for this profile"，旧网关还在**：`gateway.pid` 记录缺失时 restart 找不到旧进程。先 `hermes gateway status` 确认 PID 是否变了；没变就 `kill <旧PID>`（同一 Termux UID 可直接 kill）后 `hermes gateway ensure --timeout 90`。`gateway.pid` 缺了还可从 `gateway_state.json` 的 `pid/kind/argv/start_time/hermes_home/pidns` 字段重建。
+- **`hermes gateway restart --detach -y` 只打印 "Starting gateway... ✓ Started the gateway in the background"，没有 "✓ Stopped gateway for this profile"，旧网关还在**：`gateway.pid` 记录缺失时 restart 找不到旧进程。先 `hermes gateway status` 确认 PID 是否变了；没变就 `kill <旧PID>`（同一 Termux UID 可直接 kill）后 `hermes gateway ensure --timeout 90`。`gateway.pid` 缺了还可从 `gateway_state.json` 的 `pid/kind/argv/start_time/hermes_home/pidns` 字段重建。如果网关由 termux-services 托管，直接用 `sv restart hermes-gateway` 即可（见下节）。
 - **KernelSU Next 下 Termux 里 `su -c id` 正常，但 Hermes 里执行 `su` 报 "No su program found"**：内核只拦截从 zygote 进程树（Termux App 及其子进程）继承标记的 `execve("/system/bin/su")`。网关若是由电脑 adb/`run-as` 等后台拉起，就没有该标记。用 Termux:Boot 在开机后从 Termux 进程树里执行 `hermes gateway ensure --timeout 90`；脚本放 `~/.termux/boot/`。注意 Termux:Boot 必须与已装 Termux 同签名：Termux 来自 GitHub releases 时用 Termux:Boot 的 `+github.debug` APK（F-Droid 版会 `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。
 - **`gh auth setup-git` 之后 git 认证仍失败**：Termux 下它写进 `~/.gitconfig` 的 helper 是 `/apex/com.android.runtime/bin/linker64 auth git-credential`（Android 上 `gh` 取自身路径异常）。改成 `git config --global credential.https://github.com.helper '!gh auth git-credential'`，gist 同理。
+
+## 把网关托管到 runit（可选）
+
+网关默认是手动进程；想让它在崩溃后自动重启、开机自启，可以用 Termux 官方的 `termux-services`（runit）。它比轮询式的 watchdog 更可靠，此时重启网关也用 `sv restart hermes-gateway`，绕开上面的 `gateway restart` 不停止旧进程的问题。
+
+```sh
+pkg install -y termux-services
+mkdir -p "$PREFIX/var/service/hermes-gateway/log"
+cat > "$PREFIX/var/service/hermes-gateway/run" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+export PATH="/data/data/com.termux/files/usr/bin:$PATH"
+export HERMES_HOME="$HOME/.hermes"
+exec 2>&1
+exec hermes --profile default gateway run --external-supervisor
+EOF
+cat > "$PREFIX/var/service/hermes-gateway/log/run" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+mkdir -p "$HOME/.hermes/logs/sv"
+exec svlogd -tt "$HOME/.hermes/logs/sv"
+EOF
+chmod +x "$PREFIX/var/service/hermes-gateway/run" "$PREFIX/var/service/hermes-gateway/log/run"
+```
+
+`--external-supervisor` 让会话内的重启退出并交给 runit 重新拉起，而不是另起一个脱离监督的进程；`log/run` 把 stdout/stderr 交给 `svlogd`，日志在 `~/.hermes/logs/sv/`。
+
+没有 systemd 的 Termux 需要在 Termux:Boot 脚本（`~/.termux/boot/`）里启动 `runsvdir` 并启用服务：
+
+```sh
+export SVDIR="$PREFIX/var/service" LOGDIR="$PREFIX/var/log"
+export PATH="/data/data/com.termux/files/usr/bin:$PATH"
+# 等 Wi-Fi 就绪（最多约 2 分钟）
+i=0; while [ "$i" -lt 24 ]; do /system/bin/ip -4 addr show wlan0 2>/dev/null | grep -q 'inet ' && break; i=$((i+1)); sleep 5; done
+pgrep -x runsvdir >/dev/null 2>&1 || service-daemon start
+rm -f "$SVDIR/hermes-gateway/down"
+sv up hermes-gateway
+```
+
+常用命令：`sv status hermes-gateway`（状态/PID）、`sv restart hermes-gateway`（重启）、`sv down hermes-gateway`（停止）。`hermes gateway status` 里仍会显示 “Running manually, not as a system service”，这是 Hermes 不识别 runit 的固定提示，不影响监督。注意 Termux:Boot 的进程树来自 Termux App（KernelSU 标记会继承），所以 `su` 仍可用。
 
 ## 已知限制
 

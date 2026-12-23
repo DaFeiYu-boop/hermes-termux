@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.4.1 — 2026-12-23
+
+- README 新增「常见问题（FAQ）」：插件 `enable` 卡在 `uv sync`、`gateway restart` 不停旧进程、KernelSU 下 `su` 与 Termux:Boot 签名要求、`gh auth setup-git` 凭据路径错误。
+- README 新增「把网关托管到 runit（可选）」：`termux-services` 服务定义、Termux:Boot 启动片段与 `sv restart` 用法；FAQ 的网关重启条目关联该节。
+
 ## 0.4.0 — 2026-12-23
 
 - 新增 `hermes-t webapp [args...]`：通过 `NODE_OPTIONS` 加载 `lib/node-execpath-fix.cjs`，修复 Termux 下 Hermes 自带 Node 把 `process.execPath` 报成 `linker64`、导致 Webapp 首次构建报 `bad ELF magic` 的问题。包装会保留已有 `NODE_OPTIONS` 并原样转发参数。
