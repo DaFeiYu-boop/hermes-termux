@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           for path in install.sh bin/hermes-t lib/common.sh VERSION README.md \
+              lib/node-execpath-fix.cjs tests/node-execpath.cjs \
               lib/python-dns/hermes_termux_dns.py lib/python-dns/dns/resolver.py \
               .github/workflows/build-termux-deb.yml tests/manager.sh tests/install.sh \
               tests/python-dns.sh tests/python-dns.py; do
@@ -43,6 +44,9 @@ jobs:
 
       - name: Run manager tests
         run: bash tests/manager.sh
+
+      - name: Run Node execPath preload tests
+        run: node tests/node-execpath.cjs
 
       - name: Run install tests
         run: bash tests/install.sh

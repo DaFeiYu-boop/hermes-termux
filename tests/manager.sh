@@ -305,4 +305,24 @@ run_manager use 1.9.0 >/dev/null
 [ ! -e "$HERMES_TERMUX_ROOT/versions/1.9.0/lib/hermes-agent/venv/lib/python3.14/site-packages/hermes_termux_dns.pth" ] \
   || fail 'a disabled Python DNS adapter should not be installed'
 
+printf '==> webapp wrapper injects the Termux Node execPath preload\n'
+webapp_launcher="$HERMES_TERMUX_ROOT/versions/1.9.0/lib/hermes-agent/bin/hermes"
+cat > "$webapp_launcher" <<'EOF'
+#!/bin/sh
+printf 'NODE_OPTIONS=%s\n' "${NODE_OPTIONS:-}"
+printf 'ARGV=%s\n' "$*"
+EOF
+chmod +x "$webapp_launcher"
+
+run_manager webapp --no-open --skip-build >"$WORK/webapp-wrap.out" 2>&1
+grep -F "NODE_OPTIONS=--require=$REPO_ROOT/lib/node-execpath-fix.cjs" "$WORK/webapp-wrap.out" >/dev/null \
+  || fail "webapp should load the Node execPath preload: $(cat "$WORK/webapp-wrap.out")"
+grep -F 'ARGV=webapp --no-open --skip-build' "$WORK/webapp-wrap.out" >/dev/null \
+  || fail 'webapp should forward its arguments to hermes webapp'
+
+env NODE_OPTIONS=--max-old-space-size=8192 bash "$MANAGER" webapp --no-open >"$WORK/webapp-wrap-existing.out" 2>&1
+grep -F "NODE_OPTIONS=--max-old-space-size=8192 --require=$REPO_ROOT/lib/node-execpath-fix.cjs" \
+  "$WORK/webapp-wrap-existing.out" >/dev/null \
+  || fail 'webapp should preserve an existing NODE_OPTIONS value'
+
 printf 'All manager tests passed.\n'

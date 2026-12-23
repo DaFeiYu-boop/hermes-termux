@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.4.0 — 2026-12-23
+
+- 新增 `hermes-t webapp [args...]`：通过 `NODE_OPTIONS` 加载 `lib/node-execpath-fix.cjs`，修复 Termux 下 Hermes 自带 Node 把 `process.execPath` 报成 `linker64`、导致 Webapp 首次构建报 `bad ELF magic` 的问题。包装会保留已有 `NODE_OPTIONS` 并原样转发参数。
+- 为 Node execPath preload 和 `webapp` 包装补充回归测试；在 README 中记录故障现象、`hermes-t webapp` 用法及首次构建所需的代理说明。
+
 ## 0.3.0 — 2026-12-23
 
 - 新增可选的 Python DNS 适配：`hermes-t dns-fix on|off|status`。它用仓库内 vendored 的 dnspython 2.9.2（ISC 许可）直接查询 DNS，修复 Termux 的 bionic `getaddrinfo` 失败时 Hermes Python 无法解析域名的问题。

@@ -12,6 +12,7 @@
 #   hermes-t self-update [--ref rev] [--sha256 hex]  update the manager from GitHub
 #   hermes-t uninstall           remove the manager and links (keeps ~/.hermes)
 #   hermes-t dns-fix [on|off|status]  opt in to direct DNS for Hermes Python
+#   hermes-t webapp [args...]    run Hermes Webapp with the Termux Node execPath fix
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -32,7 +33,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 usage() {
-  sed -n '4,14p' "$SELF" | sed 's/^# \{0,1\}//'
+  sed -n '4,15p' "$SELF" | sed 's/^# \{0,1\}//'
 }
 
 ensure_root() {
@@ -590,6 +591,20 @@ cmd_dns_fix() {
   esac
 }
 
+cmd_webapp() {
+  local preload="$ROOT_DIR/lib/node-execpath-fix.cjs"
+  local hermes="$HERMES_TERMUX_BIN_DIR/hermes"
+
+  [ -f "$preload" ] || die "missing Webapp Node preload: $preload"
+  [ -x "$hermes" ] || die "Hermes is not installed (run: hermes-t update)"
+  if [ -z "${NODE_OPTIONS:-}" ]; then
+    export NODE_OPTIONS="--require=$preload"
+  else
+    export NODE_OPTIONS="$NODE_OPTIONS --require=$preload"
+  fi
+  exec "$hermes" webapp "$@"
+}
+
 case "${1:-status}" in
   status) cmd_status ;;
   update) shift; cmd_update "$@" ;;
@@ -602,6 +617,7 @@ case "${1:-status}" in
   self-update) shift; cmd_self_update "$@" ;;
   uninstall) shift; cmd_uninstall "$@" ;;
   dns-fix) shift; cmd_dns_fix "$@" ;;
+  webapp) shift; cmd_webapp "$@" ;;
   -h|--help|help) usage ;;
   *) die "unknown command: $1 (try: hermes-t help)" ;;
 esac
