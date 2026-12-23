@@ -69,6 +69,7 @@ hermes-t self-update         # 从 GitHub main 更新管理器（不下载 Herme
 hermes-t self-update --ref <commit|tag> --sha256 <hex>
 hermes-t uninstall           # 删除管理器、命令链接和已装版本，但保留 ~/.hermes
 hermes-t dns-fix on|off|status  # 可选：启用/关闭 Hermes Python 的显式 DNS 解析
+hermes-t webapp [args...]     # 启动 Hermes Webapp，并自动加载 Termux 的 Node execPath 修复
 ```
 
 `hermes-t update` 只下载本仓库已经发布的 Release。新版本还没有 Release 时，需要先在本仓库 Actions 里触发 `Build Termux .deb`（输入官方 tag，例如 `v1.0.8`）。构建成功后工作流会创建 `termux-v<版本>` Release。
@@ -87,6 +88,31 @@ hermes-t dns-fix on|off|status  # 可选：启用/关闭 Hermes Python 的显式
 - 状态保存在 `~/.local/share/hermes-termux/python-dns.enabled`。启用后，`hermes-t update`、`use`、`rollback` 会在切换前自动把适配装进目标版本，升级不会丢；
 - `hermes-t dns-fix status` 查看状态，`hermes-t dns-fix off` 关闭，`HERMES_TERMUX_DNS_OFF=1` 可临时关闭；可用逗号分隔的 `HERMES_TERMUX_DNS_SERVERS` 指定优选的 DNS 服务器地址；
 - 它**不修 `curl`、`apt`、`git` 或 Hermes 启动的子进程**，也不会改 Android 系统 DNS。如果 `curl` 同样解析失败，`hermes-t update` / `self-update` 的下载仍会受影响，需要先恢复全局 DNS、给 curl 配置代理，或用已下载的文件本地安装。
+
+### Hermes Webapp 首次构建失败：`bad ELF magic`
+
+Hermes 1.0.8 的 Webapp 第一次启动时会在本机构建 renderer。Termux/Android 下 Hermes 自带的 Node 可能把 `process.execPath` 报成动态链接器 `/apex/com.android.runtime/bin/linker64`，而不是 Node 的实际路径。构建脚本用 `process.execPath` 启动 `node-deps-relay.mjs` 等脚本，于是失败并报类似：
+
+```text
+node-deps-relay.mjs has bad ELF magic: 2f2f2054
+```
+
+用 `hermes-t webapp` 代替直接运行 `hermes webapp`：
+
+```sh
+hermes-t webapp --no-open               # 首次构建并启动
+hermes-t webapp --no-open --skip-build  # 已经构建过，直接启动
+```
+
+这个包装只会在运行 Hermes 前设置 `NODE_OPTIONS=--require=<管理器>/lib/node-execpath-fix.cjs`，然后原样转发参数。preload 在 Hermes launcher 导出了 `HERMES_NODE` 且它与 `process.execPath` 不同时，才把 `process.execPath` 改回真实 Node 路径；不改 Hermes 源码，也不影响其他 Node 程序。升级 Hermes 或重新构建时继续通过 `hermes-t webapp` 启动即可。
+
+Webapp 首次构建还要下载 Node/pnpm 依赖。`hermes-t dns-fix` 只作用于 Hermes 的 Python 进程，不覆盖构建子进程；如果此时报 `No address associated with hostname`，先给命令设置可用的 `HTTP_PROXY` / `HTTPS_PROXY`，例如：
+
+```sh
+HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890 hermes-t webapp --no-open
+```
+
+Webapp 的登录链接默认 60 秒内有效、只能用一次；需要重新登录时再运行一次 `hermes-t webapp --no-open`（或按上游 `hermes webapp --help` 的提示操作）。
 
 ## 它是怎么运行的
 
@@ -108,10 +134,12 @@ Hermes 官方 Termux 包内部使用固定的 `$PREFIX/lib/hermes-agent` 路径�
 .github/workflows/ci.yml                 # Shell 语法、ShellCheck、管理器和安装测试
 bin/hermes-t                             # 版本管理器
 lib/common.sh                            # 共用路径和校验函数
+lib/node-execpath-fix.cjs                # `hermes-t webapp` 加载的 Termux Node execPath preload
 lib/python-dns/                          # 可选 Hermes Python DNS 适配；内含 vendored dnspython 2.9.2
 install.sh                               # 安装/引导脚本
 VERSION                                  # 本仓库自身版本
 tests/manager.sh                         # 切换、锁和 gc 的回归测试
+tests/node-execpath.cjs                  # Node execPath preload 单元测试
 tests/install.sh                         # 原子安装、自更新、doctor 和卸载测试
 ```
 
