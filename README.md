@@ -156,6 +156,13 @@ tests/install.sh                         # 原子安装、自更新、doctor 和
 
 需要 `ubuntu-24.04-arm` ARM64 runner，首次构建可能较久。
 
+## 常见问题（FAQ）
+
+- **`hermes plugins enable <插件>` 失败，报 `venv: uv sync exited 1` / `aarch64-linux-android-clang: Permission denied`**：Termux 没装 C 编译器，PM 的依赖校验过不去。若插件所需依赖已在 Hermes 自带 venv 里（看插件 `plugin.yaml`/`pyproject.toml`，再查 `versions/<版本>/lib/hermes-agent/venv/lib/python3.14/site-packages`），可绕过 gate：`hermes config set plugins.enabled '["插件名"]'`，再让运行中的网关重载（`hermes_cli.plugins_activation.reload_running_gateway()`）或重启网关。
+- **`hermes gateway restart --detach -y` 只打印 "Starting gateway... ✓ Started the gateway in the background"，没有 "✓ Stopped gateway for this profile"，旧网关还在**：`gateway.pid` 记录缺失时 restart 找不到旧进程。先 `hermes gateway status` 确认 PID 是否变了；没变就 `kill <旧PID>`（同一 Termux UID 可直接 kill）后 `hermes gateway ensure --timeout 90`。`gateway.pid` 缺了还可从 `gateway_state.json` 的 `pid/kind/argv/start_time/hermes_home/pidns` 字段重建。
+- **KernelSU Next 下 Termux 里 `su -c id` 正常，但 Hermes 里执行 `su` 报 "No su program found"**：内核只拦截从 zygote 进程树（Termux App 及其子进程）继承标记的 `execve("/system/bin/su")`。网关若是由电脑 adb/`run-as` 等后台拉起，就没有该标记。用 Termux:Boot 在开机后从 Termux 进程树里执行 `hermes gateway ensure --timeout 90`；脚本放 `~/.termux/boot/`。注意 Termux:Boot 必须与已装 Termux 同签名：Termux 来自 GitHub releases 时用 Termux:Boot 的 `+github.debug` APK（F-Droid 版会 `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`）。
+- **`gh auth setup-git` 之后 git 认证仍失败**：Termux 下它写进 `~/.gitconfig` 的 helper 是 `/apex/com.android.runtime/bin/linker64 auth git-credential`（Android 上 `gh` 取自身路径异常）。改成 `git config --global credential.https://github.com.helper '!gh auth git-credential'`，gist 同理。
+
 ## 已知限制
 
 - 原生 Termux 不是官方支持级别；上游未来改变构建方式或包布局时，本仓库的打包/路径适配需要跟着维护。
