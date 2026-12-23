@@ -24,7 +24,7 @@ done
 command -v sv >/dev/null 2>&1 || exit 0
 
 runsvdir_running=0
-if command -v pgrep >/dev/null 2>&1 && pgrep -x runsvdir >/dev/null 2>&1; then
+if command -v pgrep >/dev/null 2>&1 && pgrep -f '[r]unsvdir' >/dev/null 2>&1; then
   runsvdir_running=1
 fi
 

@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.5.1 — 2026-12-23
+
+- 修复 `hermes-t service install` 和启动脚本在 Termux 上用 `pgrep -x runsvdir` 检测不到 runit 进程的问题（procps-ng 的 `-x` 在 Android 上对部分进程名不匹配），改用 `pgrep -f '[r]unsvdir'`。
+
 ## 0.5.0 — 2026-12-23
 
 - 新增 `hermes-t service install|status|restart|logs|uninstall`：把网关注册为 termux-services（runit）服务并写入 Termux:Boot 启动脚本。不自动安装 `termux-services`（缺少时给出 `pkg install` 提示）；已有非本工具生成的启动脚本默认不覆盖，`--force` 才替换；`restart` 走 `sv restart hermes-gateway`，绕开 `hermes gateway restart` 在 pid 记录缺失时不停旧进程的问题。

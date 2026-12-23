@@ -643,7 +643,7 @@ cmd_service() {
         render_service_template "$ROOT_DIR/lib/termux-boot-gateway.tmpl" "$boot_file"
         ok "boot script written: $boot_file"
       fi
-      if command -v pgrep >/dev/null 2>&1 && pgrep -x runsvdir >/dev/null 2>&1; then
+      if command -v pgrep >/dev/null 2>&1 && pgrep -f '[r]unsvdir' >/dev/null 2>&1; then
         if SVDIR="$svdir" LOGDIR="$logdir" sv up hermes-gateway >/dev/null 2>&1; then
           ok "service started (sv up hermes-gateway)"
         else
