@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.5.3 — 2026-12-24
+
+- 开机自启脚本（`termux-boot-gateway.tmpl`）提速：原来固定最多等 2 分钟 Wi-Fi（HyperOS 上 Wi-Fi 常要解锁后才来，开机要 3 分多钟才上线）；现改为最多等 15 秒，没有网络时交给 Hermes 自带的断线重连（30s 起退避）。并修掉与 runsvdir 的抢跑（`service-daemon start` 后先等 runsvdir 就绪再拉起服务，不再报 `runsv not running`）。
+
 ## 0.5.2 — 2026-12-24
 
 - 构建工作流新增「Parallelize source wheel builds」步骤：在调用上游 Termux 构建 action 前，把上游 `scripts/termux/build_wheels.py` 的串行编译循环改成 3 线程并行（`HERMES_WHEEL_JOBS` 可调；已存在 wheel 的包仍跳过），产物不变、只缩短壁钟时间。v1.1.0 构建的 37 分钟里约 25 分钟是依次编译 cryptography（14 分钟）、firecrawl-anydoc（7.6 分钟）、pydantic-core、resvg-py 等，并行后约 15 分钟。上游脚本结构改变时该步骤会直接报错退出（与 libpython 补丁一致），不会静默跳过。

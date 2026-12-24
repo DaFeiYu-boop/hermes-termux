@@ -11,9 +11,12 @@ HERMES_HOME="@HERMES_HOME@"
 termux-wake-lock 2>/dev/null || true
 mkdir -p "$HERMES_HOME/logs"
 
-# Wait up to ~2 min for Wi-Fi so platform adapters connect at boot.
+# Brief wait for Wi-Fi so adapters usually connect on the first try; if the
+# network is still down the gateway's reconnect watcher takes over (30s+
+# backoff). Never block boot for minutes: the old 2-minute loop delayed the
+# gateway on HyperOS, where Wi-Fi can come up after the device is unlocked.
 i=0
-while [ "$i" -lt 24 ]; do
+while [ "$i" -lt 3 ]; do
   if /system/bin/ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
     break
   fi
@@ -42,6 +45,16 @@ if [ "$runsvdir_running" = 0 ]; then
   done
   sleep 2
   service-daemon start >> "$HERMES_HOME/logs/boot-gateway.log" 2>&1 || true
+  # service-daemon brings runsvdir up asynchronously; poke sv only once it is
+  # actually there (otherwise `sv up` fails with "runsv not running").
+  j=0
+  while [ "$j" -lt 15 ]; do
+    if command -v pgrep >/dev/null 2>&1 && pgrep -f '[r]unsvdir' >/dev/null 2>&1; then
+      break
+    fi
+    j=$((j + 1))
+    sleep 1
+  done
 fi
 
 rm -f "$SVDIR/hermes-gateway/down"
