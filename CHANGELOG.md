@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.5.2 — 2026-12-24
+
+- 构建工作流新增「Parallelize source wheel builds」步骤：在调用上游 Termux 构建 action 前，把上游 `scripts/termux/build_wheels.py` 的串行编译循环改成 3 线程并行（`HERMES_WHEEL_JOBS` 可调；已存在 wheel 的包仍跳过），产物不变、只缩短壁钟时间。v1.1.0 构建的 37 分钟里约 25 分钟是依次编译 cryptography（14 分钟）、firecrawl-anydoc（7.6 分钟）、pydantic-core、resvg-py 等，并行后约 15 分钟。上游脚本结构改变时该步骤会直接报错退出（与 libpython 补丁一致），不会静默跳过。
+
 ## 0.5.1 — 2026-12-23
 
 - 修复 `hermes-t service install` 和启动脚本在 Termux 上用 `pgrep -x runsvdir` 检测不到 runit 进程的问题（procps-ng 的 `-x` 在 Android 上对部分进程名不匹配），改用 `pgrep -f '[r]unsvdir'`。

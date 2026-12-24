@@ -82,6 +82,65 @@ jobs:
           PY
           git diff -- scripts/termux/python_linkage.py
 
+      - name: Parallelize source wheel builds
+        # Upstream's build_wheels() compiles sdists one after another; on
+        # v1.1.0 cryptography alone took ~14 minutes. Run its loop body as a
+        # worker in a small thread pool instead: same inputs, same wheels,
+        # only wall-clock time changes. Each worker still skips wheels that
+        # came back from the cache.
+        env:
+          HERMES_WHEEL_JOBS: '3'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("scripts/termux/build_wheels.py")
+          source = path.read_text(encoding="utf-8")
+          loop = (
+              "                 *, python: str = sys.executable) -> None:\n"
+              "    for name in build_set:\n"
+          )
+          if source.count(loop) != 1:
+              raise SystemExit("upstream build_wheels() loop changed; review the parallel wheel patch")
+          source = source.replace(
+              loop,
+              "                 *, python: str = sys.executable) -> None:\n"
+              "    def _build_one(name):\n",
+              1,
+          )
+          anchor = "\nTARGET_ENV = {\n"
+          if source.count(anchor) != 1:
+              raise SystemExit("upstream build_wheels.py TARGET_ENV anchor changed; review the parallel wheel patch")
+          tail = '''
+              from concurrent.futures import ThreadPoolExecutor, as_completed
+              workers = max(1, int(os.environ.get("HERMES_WHEEL_JOBS", "3")))
+              errors = []
+              with ThreadPoolExecutor(max_workers=workers) as pool:
+                  futures = {pool.submit(_build_one, name): name for name in build_set}
+                  for future in as_completed(futures):
+                      name = futures[future]
+                      try:
+                          future.result()
+                      except BaseException as exc:  # report every failure, then fail the step
+                          errors.append((name, exc))
+                          print(f"BUILD FAILED: {name}: {exc!r}", flush=True)
+              if errors:
+                  for name, exc in errors:
+                      print(f"==> failed wheel: {name}: {exc!r}", flush=True)
+                  raise errors[0][1]
+          '''
+          # The loop body is dedented one level below `for`; with the loop
+          # replaced by a nested def the same indentation is the function body.
+          source = source.replace(anchor, tail + anchor, 1)
+          start = source.index("    def _build_one(name):")
+          end = source.index("\nTARGET_ENV = {")
+          body = source[start:end].replace("            continue\n", "            return\n")
+          source = source[:start] + body + source[end:]
+          compile(source, str(path), "exec")
+          path.write_text(source, encoding="utf-8")
+          PY
+          git diff --stat -- scripts/termux/build_wheels.py
+
       - name: Set up the locked build toolchain
         uses: ./.github/actions/setup-pm
         with:
