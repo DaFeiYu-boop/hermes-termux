@@ -293,6 +293,7 @@ cmd_update() {
         die "Hermes $ver failed verification"
       fi
     fi
+    ensure_webapp_built
     return 0
   fi
 
@@ -342,6 +343,7 @@ cmd_update() {
   fi
   prune_versions "$prev"
   ok "Hermes $ver installed — run: hermes setup"
+  ensure_webapp_built
 }
 
 cmd_use() {
@@ -353,6 +355,7 @@ cmd_use() {
   if ! switch_version_verified "$ver"; then
     die "Hermes $ver failed verification; previous version restored"
   fi
+  ensure_webapp_built
 }
 
 cmd_rollback() {
@@ -370,6 +373,7 @@ cmd_rollback() {
   if ! switch_version_verified "$prev"; then
     die "Hermes $prev failed verification; current remains ${cur:-none}"
   fi
+  ensure_webapp_built
 }
 
 cmd_versions() {
@@ -590,6 +594,35 @@ cmd_dns_fix() {
       fi
       ;;
   esac
+}
+
+webapp_bundle_index() {
+  printf '%s/current/lib/hermes-agent/app/apps/desktop/dist-webapp/index.html' "$HERMES_TERMUX_ROOT"
+}
+
+# Hermes release packages ship without the Webapp renderer bundle; build it
+# right after a version switch so the browser UI does not answer "The Webapp is
+# not built" until someone runs `hermes webapp`. No-op when the bundle exists.
+ensure_webapp_built() {
+  local idx hermes preload node_opts
+  idx="$(webapp_bundle_index)"
+  [ -f "$idx" ] && return 0
+  hermes="$HERMES_TERMUX_BIN_DIR/hermes"
+  preload="$ROOT_DIR/lib/node-execpath-fix.cjs"
+  [ -x "$hermes" ] || return 0
+  [ -f "$preload" ] || return 0
+  log "Webapp bundle missing for this version — building it now (takes a few minutes)"
+  node_opts="--require=$preload"
+  [ -z "${NODE_OPTIONS:-}" ] || node_opts="$NODE_OPTIONS $node_opts"
+  if NODE_OPTIONS="$node_opts" "$hermes" webapp --build-only; then
+    if [ -f "$idx" ]; then
+      ok "Webapp bundle built"
+    else
+      warn "hermes webapp --build-only finished but $idx is still missing"
+    fi
+  else
+    warn "Webapp build failed — the gateway will report 'The Webapp is not built' until you run: hermes-t webapp --build-only"
+  fi
 }
 
 cmd_webapp() {

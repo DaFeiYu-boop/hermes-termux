@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.5.5 — 2026-12-24
+
+- `hermes-t update` / `use` / `rollback` 切换版本后自动检查 Webapp 前端产物（`app/apps/desktop/dist-webapp/index.html`）：缺失就自动运行 `hermes webapp --build-only`（带 `NODE_OPTIONS` 的 execPath 修复预载），存在则跳过；构建失败只警告并提示手动 `hermes-t webapp --build-only`。解决升级 1.1.0 后电脑浏览器打开 Web 界面报 “The Webapp is not built” 的问题。
+
 ## 0.5.4 — 2026-12-24
 
 - 开机自启脚本再提速：Wi-Fi 等待从最多 15 秒缩到 5 秒（一次检查 + 等 5 秒），`service-daemon start` 前的 `sleep 2` 改 `sleep 1`。实测开机到网关可用约 81 秒（重启 16:25:50 → 16:27:11），其中主要是解锁后 Termux:Boot 才触发（约 40 秒）+ Python 启动（约 20 秒），这两项不是脚本能省的。
