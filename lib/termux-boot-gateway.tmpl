@@ -16,7 +16,7 @@ mkdir -p "$HERMES_HOME/logs"
 # backoff). Never block boot for minutes: the old 2-minute loop delayed the
 # gateway on HyperOS, where Wi-Fi can come up after the device is unlocked.
 i=0
-while [ "$i" -lt 3 ]; do
+while [ "$i" -lt 1 ]; do
   if /system/bin/ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then
     break
   fi
@@ -43,7 +43,7 @@ if [ "$runsvdir_running" = 0 ]; then
         ;;
     esac
   done
-  sleep 2
+  sleep 1
   service-daemon start >> "$HERMES_HOME/logs/boot-gateway.log" 2>&1 || true
   # service-daemon brings runsvdir up asynchronously; poke sv only once it is
   # actually there (otherwise `sv up` fails with "runsv not running").

@@ -1,5 +1,9 @@
 # 变更记录
 
+## 0.5.4 — 2026-12-24
+
+- 开机自启脚本再提速：Wi-Fi 等待从最多 15 秒缩到 5 秒（一次检查 + 等 5 秒），`service-daemon start` 前的 `sleep 2` 改 `sleep 1`。实测开机到网关可用约 81 秒（重启 16:25:50 → 16:27:11），其中主要是解锁后 Termux:Boot 才触发（约 40 秒）+ Python 启动（约 20 秒），这两项不是脚本能省的。
+
 ## 0.5.3 — 2026-12-24
 
 - 开机自启脚本（`termux-boot-gateway.tmpl`）提速：原来固定最多等 2 分钟 Wi-Fi（HyperOS 上 Wi-Fi 常要解锁后才来，开机要 3 分多钟才上线）；现改为最多等 15 秒，没有网络时交给 Hermes 自带的断线重连（30s 起退避）。并修掉与 runsvdir 的抢跑（`service-daemon start` 后先等 runsvdir 就绪再拉起服务，不再报 `runsv not running`）。
